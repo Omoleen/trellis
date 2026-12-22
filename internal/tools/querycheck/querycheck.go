@@ -76,8 +76,14 @@ func checkDomain(r *Report, domainsDir, domain string, created map[string][]stri
 	add := func(file, rule, format string, args ...any) {
 		r.Findings = append(r.Findings, Finding{file, rule, fmt.Sprintf(format, args...)})
 	}
-	owner := map[string]string{} // table -> feature
-	for feature, tables := range owners {
+	owner := map[string]string{} // table -> feature; the first listed (in name order) when a table is listed twice
+	features := make([]string, 0, len(owners))
+	for f := range owners {
+		features = append(features, f)
+	}
+	sort.Strings(features)
+	for _, feature := range features {
+		tables := owners[feature]
 		if _, err := os.Stat(filepath.Join(dir, "features", feature)); err != nil {
 			add(ownFile, "L8", "feature %s has no directory features/%s", feature, feature)
 		}
@@ -87,6 +93,7 @@ func checkDomain(r *Report, domainsDir, domain string, created map[string][]stri
 				add(ownFile, "L8", "%s lists %s, which is not in schema %s", feature, t, domain)
 			case owner[t] != "":
 				add(ownFile, "L8", "%s is owned by both %s and %s", t, owner[t], feature)
+				continue
 			case !slices.Contains(created[domain], t):
 				add(ownFile, "L8", "%s lists %s, which no migration creates", feature, t)
 			}
@@ -98,11 +105,11 @@ func checkDomain(r *Report, domainsDir, domain string, created map[string][]stri
 			add(ownFile, "L8", "%s is created by a migration but owned by no feature", t)
 		}
 	}
-	features, err := os.ReadDir(filepath.Join(dir, "features"))
+	dirs, err := os.ReadDir(filepath.Join(dir, "features"))
 	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	for _, f := range features {
+	for _, f := range dirs {
 		if !f.IsDir() {
 			continue
 		}

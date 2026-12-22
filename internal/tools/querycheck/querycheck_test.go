@@ -33,7 +33,7 @@ func TestEveryRuleIsCaught(t *testing.T) {
 		got = append(got, f.Rule+" "+f.Message)
 	}
 	want := []string{
-		"L8 billing.plans is owned by both", // two owners
+		"L8 billing.shared is owned by both invoices and plans", // two owners
 		"L8 invoices lists billing.ghosts, which no migration creates",
 		"L8 plans lists orders.orders, which is not in schema billing",
 		"L8 billing.orphans is created by a migration but owned by no feature",
