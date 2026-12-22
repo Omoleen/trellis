@@ -8,6 +8,7 @@ TEST_POSTGRES_URL ?= postgres://app_owner:test@localhost:55433/postgres?sslmode=
 check: lint test test-integration
 
 lint: fmt vet
+	set -e; for m in $(MODULES); do (cd $$m && golangci-lint run --config "$(CURDIR)/.golangci.yml" ./...); done
 	! git grep -n '//nolint' -- '*.go'
 	! git ls-files '*.test.go' | grep .
 

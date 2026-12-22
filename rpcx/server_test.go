@@ -109,7 +109,7 @@ func call(t *testing.T, ts *httptest.Server, procedure, token, body string) (int
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	raw, _ := io.ReadAll(res.Body)
 	var m map[string]any
 	_ = json.Unmarshal(raw, &m)
@@ -153,7 +153,7 @@ func TestStreamsEndAtTheirMaximumDuration(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw, _ := io.ReadAll(res.Body) // returns when the server ends the stream
-	res.Body.Close()
+	_ = res.Body.Close()
 	if elapsed := time.Since(start); elapsed > 3*time.Second {
 		t.Fatalf("stream ran %s; the 300ms bound was not applied", elapsed)
 	}
@@ -187,7 +187,7 @@ func TestStreamsEndWhenTheServerDrains(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	close(drain) // shutdown starts while the stream is open
 	raw, _ := io.ReadAll(res.Body)
 	if !strings.Contains(string(raw), "unavailable") || !strings.Contains(string(raw), "server draining") {

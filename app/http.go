@@ -54,7 +54,7 @@ func (r *HTTPRunner) Addr() net.Addr {
 func (r *HTTPRunner) Name() string { return "http" }
 
 func (r *HTTPRunner) Start() error {
-	ln, err := net.Listen("tcp", r.addr)
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", r.addr)
 	if err != nil {
 		close(r.ready)
 		return err

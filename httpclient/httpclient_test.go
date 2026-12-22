@@ -39,7 +39,11 @@ func TestExternalRefusesNonPublicAddresses(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A loopback server stands in for an internal one an attacker points a webhook at.
-	_, err = c.Get(srv.URL)
+	req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL, nil)
+	res, err := c.Do(req)
+	if err == nil {
+		_ = res.Body.Close()
+	}
 	if err == nil || !strings.Contains(err.Error(), "refusing non-public address") {
 		t.Fatalf("got %v, want the dialer to refuse loopback", err)
 	}
@@ -51,7 +55,12 @@ func TestExternalRefusesPlainHTTPOutsideLocal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.Get("http://example.com/hook"); err == nil || !strings.Contains(err.Error(), "not https") {
+	req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://example.com/hook", nil)
+	res, err := c.Do(req)
+	if err == nil {
+		_ = res.Body.Close()
+	}
+	if err == nil || !strings.Contains(err.Error(), "not https") {
 		t.Fatalf("got %v, want plain HTTP refused", err)
 	}
 }
@@ -74,7 +83,7 @@ func TestInternalPropagatesTraceAndRequestID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	res.Body.Close()
+	_ = res.Body.Close()
 	h := <-got
 	if h.Get("X-Request-ID") != "req-42" || !strings.Contains(h.Get("Traceparent"), span.SpanContext().TraceID().String()) {
 		t.Fatalf("headers = %v, want the request ID and the caller's trace", h)

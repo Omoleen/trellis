@@ -28,7 +28,7 @@ func TestEntriesExpireAtTheirTTL(t *testing.T) {
 	t.Parallel()
 	clock := timeutil.NewManual(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
 	s := memory.New(10, pubsubmem.New(), clock)
-	defer s.Close()
+	t.Cleanup(func() { _ = s.Close() })
 	if err := s.Set(ctx, "k", []byte("v"), time.Minute); err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +45,7 @@ func TestEntriesExpireAtTheirTTL(t *testing.T) {
 func TestEveryEntryNeedsATTL(t *testing.T) {
 	t.Parallel()
 	s := memory.New(10, pubsubmem.New(), timeutil.System{})
-	defer s.Close()
+	t.Cleanup(func() { _ = s.Close() })
 	if err := s.Set(ctx, "k", []byte("v"), 0); !errors.Is(err, cache.ErrNoTTL) {
 		t.Fatalf("got %v", err)
 	}
@@ -54,7 +54,7 @@ func TestEveryEntryNeedsATTL(t *testing.T) {
 func TestTheLeastRecentlyUsedEntryIsEvicted(t *testing.T) {
 	t.Parallel()
 	s := memory.New(2, pubsubmem.New(), timeutil.System{})
-	defer s.Close()
+	t.Cleanup(func() { _ = s.Close() })
 	_ = s.Set(ctx, "a", []byte("1"), time.Minute)
 	_ = s.Set(ctx, "b", []byte("2"), time.Minute)
 	get(t, s, "a") // a is now the most recently used
@@ -77,7 +77,7 @@ func TestTheLeastRecentlyUsedEntryIsEvicted(t *testing.T) {
 func TestStoredValuesAreCopies(t *testing.T) {
 	t.Parallel()
 	s := memory.New(10, pubsubmem.New(), timeutil.System{})
-	defer s.Close()
+	t.Cleanup(func() { _ = s.Close() })
 	v := []byte("abc")
 	_ = s.Set(ctx, "k", v, time.Minute)
 	v[0] = 'X'
@@ -91,8 +91,8 @@ func TestADeleteOnOneReplicaDropsTheKeyOnAll(t *testing.T) {
 	broker := pubsubmem.New() // one backend, shared by both replicas
 	a := memory.New(10, broker, timeutil.System{})
 	b := memory.New(10, broker, timeutil.System{})
-	defer a.Close()
-	defer b.Close()
+	t.Cleanup(func() { _ = a.Close() })
+	t.Cleanup(func() { _ = b.Close() })
 	_ = a.Set(ctx, "k", []byte("v"), time.Minute)
 	_ = b.Set(ctx, "k", []byte("v"), time.Minute)
 	if err := a.Delete(ctx, "k"); err != nil {

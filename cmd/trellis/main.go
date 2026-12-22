@@ -33,7 +33,7 @@ func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 // run returns the exit code: 0 ok, 1 findings, 2 usage or I/O errors.
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) < 1 {
-		fmt.Fprint(stderr, usage)
+		_, _ = fmt.Fprint(stderr, usage)
 		return 2
 	}
 	fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
@@ -46,17 +46,17 @@ func run(args []string, stdout, stderr io.Writer) int {
 	status := fs.String("status", "mutation-status.json", "mewt status --format json output (check-mutation-floor)")
 	update := fs.Bool("update", false, "raise floors to the new rates (check-mutation-floor)")
 	if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 1 {
-		fmt.Fprint(stderr, usage)
+		_, _ = fmt.Fprint(stderr, usage)
 		return 2
 	}
 	dir := fs.Arg(0)
 	report := func(lines []string, err error) int {
 		if err != nil {
-			fmt.Fprintln(stderr, err)
+			_, _ = fmt.Fprintln(stderr, err)
 			return 2
 		}
 		for _, l := range lines {
-			fmt.Fprintln(stdout, l)
+			_, _ = fmt.Fprintln(stdout, l)
 		}
 		if len(lines) > 0 {
 			return 1
@@ -67,10 +67,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "add-migrations":
 		written, err := addmigrations.Copy(migrations.FS, dir)
 		for _, w := range written {
-			fmt.Fprintln(stdout, "added", w)
+			_, _ = fmt.Fprintln(stdout, "added", w)
 		}
 		if err != nil {
-			fmt.Fprintln(stderr, err)
+			_, _ = fmt.Fprintln(stderr, err)
 			return 1
 		}
 		return 0
@@ -85,7 +85,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		r, err := querycheck.Check(dir, domains)
 		if err == nil {
 			for _, s := range r.Sagas {
-				fmt.Fprintln(stdout, "saga candidate:", s) // listed for review, not a failure
+				_, _ = fmt.Fprintln(stdout, "saga candidate:", s) // listed for review, not a failure
 			}
 		}
 		return report(lines(r.Findings), err)
@@ -94,7 +94,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		if *changed != "" {
 			raw, err := os.ReadFile(*changed)
 			if err != nil {
-				fmt.Fprintln(stderr, err)
+				_, _ = fmt.Fprintln(stderr, err)
 				return 2
 			}
 			opts.Changed = strings.Fields(string(raw))
@@ -104,33 +104,33 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "check-mutation-floor":
 		f, err := os.Open(*status)
 		if err != nil {
-			fmt.Fprintln(stderr, err)
+			_, _ = fmt.Fprintln(stderr, err)
 			return 2
 		}
-		defer f.Close()
+		defer func() { _ = f.Close() }() // read-only
 		rates, err := mutationfloor.Rates(f)
 		if err != nil {
-			fmt.Fprintln(stderr, err)
+			_, _ = fmt.Fprintln(stderr, err)
 			return 2
 		}
 		floors, err := mutationfloor.ReadFloors(dir)
 		if err != nil {
-			fmt.Fprintln(stderr, err)
+			_, _ = fmt.Fprintln(stderr, err)
 			return 2
 		}
 		findings, next := mutationfloor.Check(rates, floors, 0.005, *update)
 		if *update {
 			if err := mutationfloor.WriteFloors(dir, next); err != nil {
-				fmt.Fprintln(stderr, err)
+				_, _ = fmt.Fprintln(stderr, err)
 				return 2
 			}
 		}
 		for _, r := range rates {
-			fmt.Fprintf(stdout, "%-30s %.3f (%d/%d)\n", r.Package, r.Value, r.Caught, r.Tested)
+			_, _ = fmt.Fprintf(stdout, "%-30s %.3f (%d/%d)\n", r.Package, r.Value, r.Caught, r.Tested)
 		}
 		return report(findings, nil)
 	}
-	fmt.Fprint(stderr, usage)
+	_, _ = fmt.Fprint(stderr, usage)
 	return 2
 }
 

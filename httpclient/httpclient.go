@@ -94,7 +94,8 @@ type httpsOnly struct {
 }
 
 func (t httpsOnly) RoundTrip(r *http.Request) (*http.Response, error) {
-	if r.URL.Scheme != "https" && !(t.allowHTTP && r.URL.Scheme == "http") {
+	allowed := r.URL.Scheme == "https" || (t.allowHTTP && r.URL.Scheme == "http")
+	if !allowed {
 		return nil, fmt.Errorf("httpclient: %s is not https", r.URL.Redacted())
 	}
 	return t.next.RoundTrip(r)

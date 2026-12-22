@@ -71,7 +71,7 @@ func (p *Postgres) ensureTemplate(ctx context.Context, migrate func(context.Cont
 	if err != nil {
 		return err
 	}
-	defer conn.Close(ctx)
+	defer func() { _ = conn.Close(ctx) }() // the lock (if any) goes with the connection
 	if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock(hashtext($1))", p.template); err != nil {
 		return err
 	}
@@ -152,7 +152,7 @@ func (p *Postgres) exec(ctx context.Context, sql string) error {
 	if err != nil {
 		return err
 	}
-	defer conn.Close(ctx)
+	defer func() { _ = conn.Close(ctx) }() // the lock (if any) goes with the connection
 	_, err = conn.Exec(ctx, sql)
 	return err
 }

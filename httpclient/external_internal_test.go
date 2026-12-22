@@ -41,7 +41,7 @@ func TestExternalSendsNothingOfOursAndFollowsNoRedirects(t *testing.T) {
 	if err != nil {
 		t.Fatalf("request failed (an environment proxy was used?): %v", err)
 	}
-	res.Body.Close()
+	_ = res.Body.Close()
 	if res.StatusCode != http.StatusFound {
 		t.Fatalf("status %d: the redirect was followed", res.StatusCode)
 	}

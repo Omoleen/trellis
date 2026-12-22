@@ -54,7 +54,7 @@ func Violations(dir string) ([]Violation, error) {
 	var out []Violation
 	for _, p := range pkgs {
 		if len(p.Errors) > 0 {
-			return nil, fmt.Errorf("archtest: %s: %v", p.PkgPath, p.Errors[0])
+			return nil, fmt.Errorf("archtest: %s: %w", p.PkgPath, p.Errors[0])
 		}
 		if p.Module == nil {
 			continue
@@ -174,7 +174,8 @@ func check(from, to pkg, path string) string {
 	if testPkg[to.kind] && from.kind != featureTest {
 		return "production code never imports a test package"
 	}
-	if to.kind == featureDB && !(sameDomain && to.feature == from.feature && (from.kind == feature || from.kind == featureTest)) {
+	ownDB := sameDomain && to.feature == from.feature && (from.kind == feature || from.kind == featureTest)
+	if to.kind == featureDB && !ownDB {
 		return "a feature's db/ is imported only by that feature (L6)"
 	}
 	switch from.kind {
@@ -196,14 +197,15 @@ func check(from, to pkg, path string) string {
 			return "a feature imports only its domain, the platform and libraries"
 		}
 	case transportPkg:
-		if !(to.kind == external || to.kind == trellis || (sameDomain && (to.kind == feature || to.kind == domainRoot))) {
+		allowed := to.kind == external || to.kind == trellis || (sameDomain && (to.kind == feature || to.kind == domainRoot))
+		if !allowed {
 			return "transport (Features) imports only its domain's features"
 		}
 	case protocol:
 		switch {
 		case otherDomain:
 			return "a protocol package serves its own domain only"
-		case sameDomain && !(to.kind == transportPkg || to.kind == domainRoot || to.kind == feature):
+		case sameDomain && to.kind != transportPkg && to.kind != domainRoot && to.kind != feature:
 			return "a protocol package imports transport, the domain root and features only"
 		case to.kind == appLevel || to.kind == migrations:
 			return "a protocol package does not import the app"
@@ -212,7 +214,7 @@ func check(from, to pkg, path string) string {
 		switch {
 		case otherDomain:
 			return "a feature's test helpers stay in their domain"
-		case sameDomain && !(to.kind == feature && to.feature == from.feature || to.kind == domainRoot || to.kind == featureDB):
+		case sameDomain && !ownFeatureOrRoot(from, to):
 			return "a feature's test helpers import only that feature, its db/ and the domain root"
 		}
 	case clients:
@@ -230,10 +232,17 @@ func check(from, to pkg, path string) string {
 			return "a module does not import the app"
 		}
 	case migrations:
-		if !(to.kind == external && (strings.HasPrefix(path, "github.com/pressly/goose") || !strings.Contains(strings.Split(path, "/")[0], "."))) &&
-			path != "github.com/omoleen/trellis/database/backfill" {
+		stdlib := !strings.Contains(strings.Split(path, "/")[0], ".")
+		allowed := path == "github.com/omoleen/trellis/database/backfill" ||
+			(to.kind == external && (stdlib || strings.HasPrefix(path, "github.com/pressly/goose")))
+		if !allowed {
 			return "migrations import only trellis/database/backfill, goose and the standard library (M4)"
 		}
+	default: // the app (anything goes, except test packages, checked above) and imported packages
 	}
 	return ""
+}
+
+func ownFeatureOrRoot(from, to pkg) bool {
+	return (to.kind == feature && to.feature == from.feature) || to.kind == domainRoot || to.kind == featureDB
 }

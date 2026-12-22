@@ -216,6 +216,7 @@ func (f *file) statement(n *pg.Node, schemas *[]string) {
 				}
 			case pg.AlterTableType_AT_AddConstraint:
 				f.foreignKey(k, cmd.GetDef().GetConstraint(), nil)
+			default: // other ALTER TABLE commands carry no rule beyond lock_timeout
 			}
 		}
 	case n.GetCreatePolicyStmt() != nil:

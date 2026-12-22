@@ -3,7 +3,6 @@ package auth_test
 import (
 	"context"
 	"errors"
-	"io"
 	"log/slog"
 	"slices"
 	"testing"
@@ -19,7 +18,7 @@ const resource = "https://api.example.test"
 
 func newVerifier(t *testing.T, iss *testkit.Issuer, audience string) *auth.Verifier {
 	t.Helper()
-	v, err := auth.NewVerifier(context.Background(), iss.URL(), audience, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	v, err := auth.NewVerifier(context.Background(), iss.URL(), audience, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -2,13 +2,10 @@ package app_test
 
 import (
 	"context"
-	"crypto/tls"
 	"net"
 	"net/http"
 	"testing"
 	"time"
-
-	"golang.org/x/net/http2"
 
 	"github.com/omoleen/trellis/app"
 )
@@ -22,9 +19,9 @@ func TestHTTPRunnerServesHTTP1AndUnencryptedHTTP2(t *testing.T) {
 	go func() { done <- r.Start() }()
 	url := "http://" + r.Addr().String() + "/"
 	h1 := get(t, http.DefaultClient, url)
-	h2c := &http.Client{Transport: &http2.Transport{AllowHTTP: true, DialTLSContext: func(ctx context.Context, network, addr string, _ *tls.Config) (net.Conn, error) {
-		return (&net.Dialer{}).DialContext(ctx, network, addr)
-	}}}
+	protocols := new(http.Protocols)
+	protocols.SetUnencryptedHTTP2(true) // h2c with prior knowledge, as gRPC clients use it
+	h2c := &http.Client{Transport: &http.Transport{Protocols: protocols}}
 	h2 := get(t, h2c, url)
 	if h1 != "HTTP/1.1" || h2 != "HTTP/2.0" {
 		t.Fatalf("protocols served: %q and %q, want HTTP/1.1 and HTTP/2.0 (gRPC clients use h2c)", h1, h2)
@@ -63,11 +60,11 @@ func TestHTTPRunnerSignalsDrainingWhenShutdownStarts(t *testing.T) {
 
 func TestHTTPRunnerReportsABindFailure(t *testing.T) {
 	t.Parallel()
-	taken, err := net.Listen("tcp", "127.0.0.1:0")
+	taken, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer taken.Close()
+	t.Cleanup(func() { _ = taken.Close() })
 	if err := app.NewHTTPRunner(taken.Addr().String(), http.NotFoundHandler()).Start(); err == nil {
 		t.Fatal("started on a port already in use")
 	}
@@ -75,11 +72,15 @@ func TestHTTPRunnerReportsABindFailure(t *testing.T) {
 
 func get(t *testing.T, c *http.Client, url string) string {
 	t.Helper()
-	res, err := c.Get(url)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer res.Body.Close()
+	res, err := c.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
 	buf := make([]byte, 16)
 	n, _ := res.Body.Read(buf)
 	return string(buf[:n])

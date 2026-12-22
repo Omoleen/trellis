@@ -19,7 +19,7 @@ func TestCORS(t *testing.T) {
 	})(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { reached++; w.WriteHeader(200) }))
 
 	preflight := func(origin string) *httptest.ResponseRecorder {
-		r := httptest.NewRequest("OPTIONS", "/v1/invoices", nil)
+		r := httptest.NewRequestWithContext(t.Context(), "OPTIONS", "/v1/invoices", nil)
 		r.Header.Set("Origin", origin)
 		r.Header.Set("Access-Control-Request-Method", "POST")
 		r.Header.Set("Access-Control-Request-Headers", "authorization, connect-protocol-version")
@@ -50,7 +50,7 @@ func TestCORS(t *testing.T) {
 		}
 	})
 	t.Run("allowed request exposes platform headers", func(t *testing.T) {
-		r := httptest.NewRequest("POST", "/v1/invoices", nil)
+		r := httptest.NewRequestWithContext(t.Context(), "POST", "/v1/invoices", nil)
 		r.Header.Set("Origin", "https://app.example.com")
 		rec := serve(h, r)
 		exp := rec.Header().Get("Access-Control-Expose-Headers")
@@ -64,14 +64,14 @@ func TestCORS(t *testing.T) {
 		}
 	})
 	t.Run("foreign request gets no CORS headers", func(t *testing.T) {
-		r := httptest.NewRequest("POST", "/v1/invoices", nil)
+		r := httptest.NewRequestWithContext(t.Context(), "POST", "/v1/invoices", nil)
 		r.Header.Set("Origin", "https://evil.example.com")
 		if rec := serve(h, r); rec.Header().Get("Access-Control-Allow-Origin") != "" {
 			t.Fatal("foreign origin allowed")
 		}
 	})
 	t.Run("no Origin: untouched", func(t *testing.T) {
-		rec := serve(h, httptest.NewRequest("GET", "/v1/invoices", nil))
+		rec := serve(h, httptest.NewRequestWithContext(t.Context(), "GET", "/v1/invoices", nil))
 		if rec.Code != 200 || rec.Header().Get("Vary") != "" {
 			t.Fatalf("%d %v", rec.Code, rec.Header())
 		}

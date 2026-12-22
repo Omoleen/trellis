@@ -70,7 +70,9 @@ func Run(ctx context.Context, infra Closer, phases Phases, budgets Budgets) erro
 	}
 	stop() // restore default signal handling: a second signal kills the process
 
-	errs = append(errs, stopPhase(phases.Intake, budgets.Intake), stopPhase(phases.Processing, budgets.Processing))
+	// Shutdown runs on its own clock: the caller's context is done by now.
+	base := context.WithoutCancel(ctx)
+	errs = append(errs, stopPhase(base, phases.Intake, budgets.Intake), stopPhase(base, phases.Processing, budgets.Processing))
 	grace := time.After(budgets.Close)
 	for len(running) > 0 {
 		select {
@@ -87,13 +89,13 @@ func Run(ctx context.Context, infra Closer, phases Phases, budgets Budgets) erro
 		}
 	}
 
-	closeCtx, cancel := context.WithTimeout(context.Background(), budgets.Close)
+	closeCtx, cancel := context.WithTimeout(base, budgets.Close)
 	defer cancel()
 	return errors.Join(append(errs, infra.Close(closeCtx))...)
 }
 
-func stopPhase(runners []Runner, budget time.Duration) error {
-	ctx, cancel := context.WithTimeout(context.Background(), budget)
+func stopPhase(base context.Context, runners []Runner, budget time.Duration) error {
+	ctx, cancel := context.WithTimeout(base, budget)
 	defer cancel()
 	errs := make([]error, len(runners))
 	var wg sync.WaitGroup

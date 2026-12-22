@@ -85,7 +85,7 @@ func (r *SchedulerRunner) lead(ctx context.Context) error {
 		return err
 	}
 	// Closing the connection releases the lock, whatever state it is in.
-	defer conn.Close(context.WithoutCancel(ctx))
+	defer func() { _ = conn.Close(context.WithoutCancel(ctx)) }()
 	var leader bool
 	if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock(hashtext($1))`, schedulerLock).Scan(&leader); err != nil || !leader {
 		return err

@@ -66,7 +66,8 @@ func (r *DispatcherRunner) listen(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	defer conn.Close(context.WithoutCancel(ctx))
+	// Closing ends the LISTEN; an error closing a connection we are done with changes nothing.
+	defer func() { _ = conn.Close(context.WithoutCancel(ctx)) }()
 	if _, err := conn.Exec(ctx, `LISTEN platform_events`); err != nil {
 		return err
 	}

@@ -306,7 +306,7 @@ func sagaCandidates(domainsDir string) ([]string, error) {
 		if err != nil {
 			return err
 		}
-		defer f.Close()
+		defer func() { _ = f.Close() }() // read-only
 		sc := bufio.NewScanner(f)
 		for line := 1; sc.Scan(); line++ {
 			if _, reason, ok := strings.Cut(sc.Text(), "// saga-candidate:"); ok {

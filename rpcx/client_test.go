@@ -168,11 +168,11 @@ func TestToDomainError(t *testing.T) {
 		}
 	}
 	unauth := connect.NewError(connect.CodeUnauthenticated, "bad service credentials")
-	if got := rpcx.ToDomainError(unauth); got != unauth {
+	if got := rpcx.ToDomainError(unauth); !errors.Is(got, unauth) || apperr.SafeMessage(got, "") != "" {
 		t.Errorf("our own credentials failing is an internal error, got %v", got)
 	}
 	plain := errors.New("dial tcp: refused")
-	if rpcx.ToDomainError(plain) != plain || rpcx.ToDomainError(nil) != nil {
+	if !errors.Is(rpcx.ToDomainError(plain), plain) || rpcx.ToDomainError(nil) != nil {
 		t.Error("non-Connect errors must pass through")
 	}
 }

@@ -1,0 +1,57 @@
+# Lint rules from BASE §11.8. Suppressions (//nolint) are not allowed:
+# `make lint` fails on any.
+version: "2"
+
+linters:
+  enable:
+    - errorlint
+    - errcheck
+    - gosec
+    - bodyclose
+    - noctx
+    - contextcheck
+    - sqlclosecheck
+    - rowserrcheck
+    - exhaustive
+    - sloglint
+    - forbidigo
+  settings:
+    sloglint:
+      context: scope # the *Context variants wherever a context is in scope (O3)
+    exhaustive:
+      default-signifies-exhaustive: true
+    forbidigo:
+      analyze-types: true
+      forbid:
+        - pattern: ^fmt\.Print.*$
+          msg: write to the logger; fmt.Print is for cmd/ only
+        - pattern: ^log\..*$
+          msg: use log/slog through observability (O1)
+        - pattern: ^time\.Sleep$
+          msg: tests wait with testkit.Eventually (T3)
+  exclusions:
+    rules:
+      # The CLI prints its findings.
+      - path: ^cmd/
+        linters: [forbidigo]
+        text: fmt\.Print
+      # testkit is where waiting is implemented.
+      - path: ^testkit/
+        linters: [forbidigo]
+        text: time\.Sleep
+      # A TestMain fails the binary with log.Fatal before any test runs.
+      - path: _test\.go$
+        linters: [forbidigo]
+        text: log\.
+      # gosec guards production code; test servers and fixtures are not inputs.
+      - path: _test\.go$
+        linters: [gosec, noctx]
+      # The CLI tools read and write the paths the user names, in the user's
+      # repository, with the repository's usual permissions.
+      - path: ^(cmd|internal/tools)/
+        linters: [gosec]
+        text: G(122|301|304|306|703)
+
+formatters:
+  enable:
+    - gofmt
