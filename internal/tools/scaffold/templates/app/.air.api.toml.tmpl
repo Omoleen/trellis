@@ -1,0 +1,17 @@
+# make dev: rebuilds and restarts cmd/api on save.
+root = "."
+tmp_dir = "var/air"
+
+[build]
+  cmd = "go build -o ./var/air/api ./cmd/api"
+  entrypoint = ["./var/air/api"]
+  include_ext = ["go", "sql", "yaml"]
+  exclude_dir = ["var", "deploy", "api"]
+  exclude_regex = ["_test\\.go$"]
+  delay = 300
+
+[log]
+  main_only = true
+
+[misc]
+  clean_on_exit = true

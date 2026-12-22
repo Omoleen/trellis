@@ -1,0 +1,18 @@
+-- The [[.Domain]] domain: its role and schema (BASE §3.1, D4, D10).
+-- +goose Up
+-- +goose StatementBegin
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '[[.Domain]]_rw') THEN
+        CREATE ROLE [[.Domain]]_rw NOLOGIN;
+    END IF;
+END
+$$;
+-- +goose StatementEnd
+GRANT [[.Domain]]_rw TO app_rw;
+GRANT platform_client TO [[.Domain]]_rw;
+CREATE SCHEMA [[.Domain]];
+GRANT USAGE ON SCHEMA [[.Domain]] TO [[.Domain]]_rw;
+
+-- +goose Down
+DROP SCHEMA [[.Domain]] CASCADE;

@@ -1,0 +1,8 @@
+# The example app builds from this repository's root (examples/shop/Dockerfile).
+.git
+**/var/
+**/bin/
+**/.env*
+!examples/shop/.env.example
+mutation-status.json
+mewt.sqlite

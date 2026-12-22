@@ -1,0 +1,15 @@
+# [[.Name]]
+
+A modular monolith on [Trellis](https://github.com/omoleen/trellis). Read the
+platform's `RULES.md` before changing anything.
+
+```sh
+make deps migrate       # Postgres, Grafana and a local OIDC issuer in Docker, then migrations
+make dev                # api and worker on the host, rebuilt on save
+make token PERMS=...    # a local access token
+make check              # what CI runs
+```
+
+Add a domain with `trellis new domain <name>`, a feature with
+`trellis new feature <domain> <name>`; both go through the Service Design
+Gate first (SERVICES.md).

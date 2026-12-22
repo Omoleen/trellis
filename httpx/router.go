@@ -6,6 +6,8 @@ import (
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/omoleen/trellis/auth"
 )
@@ -29,6 +31,12 @@ func (rt Router) Handle(method, pattern string, policy auth.Policy, h http.Handl
 		if p, ok := auth.PrincipalFromContext(r.Context()); ok {
 			principal = &p
 		}
+		// The span was started before routing: name it after the route now,
+		// "GET /v1/invoices/{id}", never the raw path (unbounded cardinality).
+		route := chi.RouteContext(r.Context()).RoutePattern()
+		span := trace.SpanFromContext(r.Context())
+		span.SetName(method + " " + route)
+		span.SetAttributes(attribute.String("http.route", route))
 		if err := policy.Check(principal); err != nil {
 			WriteError(w, r, rt.logger, err)
 			return

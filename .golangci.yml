@@ -47,10 +47,11 @@ linters:
       - path: _test\.go$
         linters: [gosec, noctx]
       # The CLI tools read and write the paths the user names, in the user's
-      # repository, with the repository's usual permissions.
+      # repository, with the repository's usual permissions, and `trellis new`
+      # runs the go toolchain (go get, go mod tidy, sqlc) there.
       - path: ^(cmd|internal/tools)/
         linters: [gosec]
-        text: G(122|301|304|306|703)
+        text: G(122|204|301|304|306|703)
 
 formatters:
   enable:

@@ -1,0 +1,53 @@
+// Package module builds [[.Domain]] and mounts its ways in.
+package module
+
+import (
+	"log/slog"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/omoleen/trellis/database"
+	"github.com/omoleen/trellis/events"
+	"github.com/omoleen/trellis/httpx"
+	"github.com/omoleen/trellis/idempotency"
+	"github.com/omoleen/trellis/jobs"
+
+	"[[.Module]]/internal/domains/[[.Domain]]/transport"
+	"[[.Module]]/internal/domains/[[.Domain]]/transport/httpapi"
+	"[[.Module]]/internal/domains/[[.Domain]]/transport/tasks"
+)
+
+// Deps is what [[.Domain]] needs from the app. Ports to other domains are
+// added here and wired in internal/app/modules.go.
+type Deps struct {
+	Pool        *pgxpool.Pool
+	Replicas    *database.ReplicaSet
+	Strict      bool
+	Queue       *jobs.Queue
+	Bus         *events.Bus
+	Idempotency *idempotency.Store
+	Logger      *slog.Logger
+}
+
+type Module struct {
+	f    transport.Features
+	deps Deps
+}
+
+func New(d Deps) *Module {
+	tx := database.NewTxManager(d.Pool, d.Replicas, "[[.Domain]]_rw", d.Strict)
+	return &Module{deps: d, f: transport.Features{
+		Tx: tx,
+		// trellis:services
+	}}
+}
+
+func (m *Module) Name() string { return "[[.Domain]]" }
+
+func (m *Module) MountHTTP(r httpx.Router) {
+	httpapi.Register(r, m.f, m.deps.Idempotency, m.deps.Logger)
+}
+
+func (m *Module) RegisterWorkers(reg *jobs.Registry, bus *events.Bus) {
+	tasks.Register(reg, bus, m.f)
+}

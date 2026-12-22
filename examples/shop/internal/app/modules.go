@@ -6,6 +6,7 @@ import (
 
 	billingmodule "github.com/omoleen/trellis/examples/shop/internal/domains/billing/module"
 	"github.com/omoleen/trellis/examples/shop/internal/domains/orders/clients"
+	ordersfeature "github.com/omoleen/trellis/examples/shop/internal/domains/orders/features/orders"
 	ordersmodule "github.com/omoleen/trellis/examples/shop/internal/domains/orders/module"
 )
 
@@ -42,4 +43,14 @@ func RegisterWorkers(i *Infra, mods []module.Module) *jobs.Registry {
 		}
 	}
 	return reg
+}
+
+// OrdersService finds the orders module's service (cmd/seed).
+func OrdersService(mods []module.Module) *ordersfeature.Service {
+	for _, m := range mods {
+		if om, ok := m.(*ordersmodule.Module); ok {
+			return om.Orders()
+		}
+	}
+	return nil
 }

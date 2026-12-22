@@ -1,0 +1,13 @@
+// Command seed loads reference data. Write it through the services, so
+// every rule applies as usual; it must be safe to run again.
+package main
+
+import (
+	"fmt"
+	"os"
+)
+
+func main() {
+	fmt.Println("no reference data to load")
+	os.Exit(0)
+}

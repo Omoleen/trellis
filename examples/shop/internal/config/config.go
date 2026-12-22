@@ -17,7 +17,7 @@ type Config struct {
 	Env                 string        `env:"APP_ENV" envDefault:"local"` // local | staging | production
 	ServiceName         string        `env:"SERVICE_NAME" envDefault:"shop"`
 	Version             string        `env:"-"` // set by main from -ldflags
-	Role                string        `env:"-"` // set by main: api | worker | migrate
+	Role                string        `env:"-"` // set by main: api | worker | migrate | seed
 	InstanceID          string        `env:"INSTANCE_ID"`
 	HTTPAddr            string        `env:"HTTP_ADDR" envDefault:":8080"`
 	DatabaseURL         string        `env:"DATABASE_URL,required,notEmpty"` // app_rw

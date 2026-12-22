@@ -1,0 +1,12 @@
+// Package transport holds what every way into [[.Domain]] may call.
+package transport
+
+import (
+	"github.com/omoleen/trellis/database"
+)
+
+// Features are [[.Domain]]'s services, built once by module/.
+type Features struct {
+	Tx *database.TxManager // [[.Domain]]_rw, for job handlers and subscriptions
+	// trellis:features
+}

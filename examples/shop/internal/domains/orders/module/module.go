@@ -43,6 +43,9 @@ func New(d Deps) *Module {
 
 func (m *Module) Name() string { return "orders" }
 
+// Orders is the orders service, for the app's own commands (cmd/seed).
+func (m *Module) Orders() *orders.Service { return m.f.Orders }
+
 func (m *Module) MountHTTP(r httpx.Router) {
 	httpapi.Register(r, m.f, m.deps.Idempotency, m.deps.Logger)
 }

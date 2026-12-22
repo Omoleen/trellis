@@ -1,0 +1,57 @@
+package [[.Feature]]
+
+import (
+	"context"
+
+	"github.com/google/uuid"
+
+	"github.com/omoleen/trellis/apperr"
+	"github.com/omoleen/trellis/auth"
+	"github.com/omoleen/trellis/database"
+
+	"[[.Module]]/internal/domains/[[.Domain]]"
+)
+
+type Service struct {
+	tx   *database.TxManager
+	repo *Repository
+}
+
+func NewService(tx *database.TxManager, repo *Repository) *Service {
+	return &Service{tx: tx, repo: repo}
+}
+
+func require(p auth.Principal, perm string) error {
+	if !p.HasPermission(perm) {
+		return apperr.Forbidden("permission denied")
+	}
+	return nil
+}
+
+func (s *Service) Create(ctx context.Context, p auth.Principal, name string) ([[.Entity]], error) {
+	if err := require(p, [[.Domain]].Perm[[.FeaturePascal]]Write); err != nil {
+		return [[.Entity]]{}, err
+	}
+	draft, err := New[[.Entity]](p.TenantID, name)
+	if err != nil {
+		return [[.Entity]]{}, err
+	}
+	var out [[.Entity]]
+	err = s.tx.WithinTx(ctx, database.Tenant(p.TenantID), func(ctx context.Context) (err error) {
+		out, err = s.repo.Create(ctx, draft)
+		return err
+	})
+	return out, err
+}
+
+func (s *Service) Get(ctx context.Context, p auth.Principal, id uuid.UUID) ([[.Entity]], error) {
+	if err := require(p, [[.Domain]].Perm[[.FeaturePascal]]Read); err != nil {
+		return [[.Entity]]{}, err
+	}
+	var out [[.Entity]]
+	err := s.tx.ReadTx(ctx, database.Tenant(p.TenantID), func(ctx context.Context) (err error) {
+		out, err = s.repo.Get(ctx, id)
+		return err
+	})
+	return out, err
+}

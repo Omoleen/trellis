@@ -1,0 +1,21 @@
+# One sqlc package per feature (L6), each from its own queries.sql. The
+# schema is the domains' migrations. `trellis new feature` adds entries.
+version: "2"
+overrides:
+  go:
+    overrides:
+      - db_type: "uuid"
+        go_type: "github.com/google/uuid.UUID"
+      - db_type: "uuid"
+        nullable: true
+        go_type: "github.com/google/uuid.NullUUID"
+      - db_type: "pg_catalog.timestamptz"
+        go_type: "time.Time"
+      - db_type: "timestamptz"
+        go_type: "time.Time"
+      - db_type: "timestamptz"
+        nullable: true
+        go_type:
+          type: "time.Time"
+          pointer: true
+sql: []

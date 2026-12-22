@@ -16,3 +16,9 @@ coverage.*
 # Mutation testing state
 mewt.sqlite
 mutation-status.json
+
+# Committed: local settings and the settings reference hold no secrets.
+!.env.local
+!.env.example
+!.env.local.tmpl
+!.env.example.tmpl

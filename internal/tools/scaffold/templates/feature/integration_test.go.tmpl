@@ -1,0 +1,77 @@
+//go:build integration
+
+package app_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/google/uuid"
+
+	"github.com/omoleen/trellis/testkit"
+
+	"[[.Module]]/internal/app"
+	"[[.Module]]/internal/domains/[[.Domain]]"
+)
+
+// Generated with the feature: a [[.EntityLower]] is created and read back by
+// its tenant, and invisible to another tenant. Extend it as the feature grows.
+func Test[[.DomainPascal]][[.FeaturePascal]]CreateAndTenantIsolation(t *testing.T) {
+	ctx := context.Background()
+	db := pg.DB(t)
+	iss := testkit.NewIssuer(t)
+	cfg := testConfig("api", db, iss)
+	infra, err := app.NewInfra(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = infra.Close(context.Background()) })
+	mods := app.Modules(infra)
+	app.RegisterWorkers(infra, mods)
+	if err := infra.Attach(nil); err != nil {
+		t.Fatal(err)
+	}
+	handler, err := app.Router(ctx, infra, mods)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(handler)
+	t.Cleanup(srv.Close)
+	call := func(tenant uuid.UUID, method, path string, body any, perms ...string) (int, map[string]any, http.Header) {
+		var buf bytes.Buffer
+		if body != nil {
+			_ = json.NewEncoder(&buf).Encode(body)
+		}
+		req, _ := http.NewRequestWithContext(t.Context(), method, srv.URL+path, &buf)
+		req.Header.Set("Authorization", "Bearer "+iss.Token(t, testkit.TokenClaims{Subject: uuid.New(), Tenant: tenant, Audience: cfg.APIAudience, Permissions: perms}))
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = res.Body.Close() }()
+		var out map[string]any
+		_ = json.NewDecoder(res.Body).Decode(&out)
+		return res.StatusCode, out, res.Header
+	}
+	a, b := uuid.New(), uuid.New()
+	code, created, h := call(a, "POST", "/v1/[[.Feature]]", map[string]any{"name": "first"}, [[.Domain]].Perm[[.FeaturePascal]]Write)
+	if code != 201 || created["name"] != "first" {
+		t.Fatalf("create: %d %v", code, created)
+	}
+	if code, got, _ := call(a, "GET", h.Get("Location"), nil, [[.Domain]].Perm[[.FeaturePascal]]Read); code != 200 || got["id"] != created["id"] {
+		t.Fatalf("read back: %d %v", code, got)
+	}
+	if code, _, _ := call(b, "GET", h.Get("Location"), nil, [[.Domain]].Perm[[.FeaturePascal]]Read); code != 404 {
+		t.Fatalf("another tenant: %d, want 404", code)
+	}
+	if code, _, _ := call(a, "POST", "/v1/[[.Feature]]", map[string]any{"name": ""}, [[.Domain]].Perm[[.FeaturePascal]]Write); code != 400 {
+		t.Fatalf("empty name: %d, want 400", code)
+	}
+	if code, _, _ := call(a, "POST", "/v1/[[.Feature]]", map[string]any{"name": "x"}); code != 403 {
+		t.Fatalf("without permission: %d, want 403", code)
+	}
+}

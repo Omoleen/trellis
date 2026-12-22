@@ -1,0 +1,16 @@
+// Package httpapi implements api/openapi/[[.Domain]].yaml.
+package httpapi
+
+import (
+	"log/slog"
+
+	"github.com/omoleen/trellis/httpx"
+	"github.com/omoleen/trellis/idempotency"
+
+	"[[.Module]]/internal/domains/[[.Domain]]/transport"
+)
+
+// Register lists every [[.Domain]] route, one line each (L12).
+func Register(rt httpx.Router, f transport.Features, idem *idempotency.Store, logger *slog.Logger) {
+	// trellis:routes
+}

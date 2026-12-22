@@ -1,0 +1,7 @@
+-- name: Create[[.Entity]] :one
+INSERT INTO [[.Domain]].[[.Feature]] (tenant_id, id, name)
+VALUES ($1, $2, $3)
+RETURNING *;
+
+-- name: Get[[.Entity]] :one
+SELECT * FROM [[.Domain]].[[.Feature]] WHERE id = $1;

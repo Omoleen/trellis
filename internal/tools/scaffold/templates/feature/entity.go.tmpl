@@ -1,0 +1,30 @@
+// Package [[.Feature]] is [[.Domain]]'s [[.Feature]] feature: everything that
+// can change a [[.EntityLower]]. Its rules are methods and functions here (L10): no I/O.
+package [[.Feature]]
+
+import (
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/omoleen/trellis/apperr"
+)
+
+type [[.Entity]] struct {
+	TenantID  uuid.UUID
+	ID        uuid.UUID
+	Name      string
+	Version   int64
+	CreatedAt time.Time
+}
+
+// New[[.Entity]] validates a new [[.EntityLower]].
+func New[[.Entity]](tenant uuid.UUID, name string) ([[.Entity]], error) {
+	name = strings.TrimSpace(name)
+	if name == "" || len(name) > 200 {
+		return [[.Entity]]{}, apperr.Invalid("invalid [[.EntityLower]]",
+			apperr.FieldViolation{Field: "name", Description: "between 1 and 200 characters"})
+	}
+	return [[.Entity]]{TenantID: tenant, ID: uuid.New(), Name: name}, nil
+}

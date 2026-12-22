@@ -38,22 +38,29 @@ func main() {
 	}
 }
 
-func run(ctx context.Context, cfg config.Config, cmd string) (err error) {
+func run(ctx context.Context, cfg config.Config, cmd string) error {
 	i, err := app.NewInfra(ctx, cfg)
 	if err != nil {
 		return err
 	}
-	defer func() { err = joinClose(err, i.Close(context.WithoutCancel(ctx))) }()
+	defer func() {
+		// The migration's result is the exit code: a pending telemetry flush
+		// that fails (collector down) is reported, not a failed migration.
+		if cerr := i.Close(context.WithoutCancel(ctx)); cerr != nil {
+			fmt.Fprintln(os.Stderr, "closing:", cerr)
+		}
+	}()
 	backfill.InlineBudget = cfg.BackfillInline
 	if cmd == "backfill" {
 		return migrate.Backfill(ctx, i.OwnerDB)
 	}
-	return migrate.Up(ctx, i.OwnerDB, migrations.FS)
-}
-
-func joinClose(err, closeErr error) error {
-	if err != nil {
+	if err := migrate.Up(ctx, i.OwnerDB, migrations.FS); err != nil {
 		return err
 	}
-	return closeErr
+	if cfg.Env == "local" {
+		// Local only (BASE §10.5): the app logs in as app_rw with a known
+		// password. Elsewhere credentials come from the secret manager.
+		_, err = i.OwnerDB.ExecContext(ctx, `ALTER ROLE app_rw PASSWORD 'local'`)
+	}
+	return err
 }

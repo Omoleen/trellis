@@ -36,8 +36,9 @@ func Router(ctx context.Context, i *Infra, mods []module.Module) (http.Handler, 
 	mux.Use(
 		httpx.Recover(i.Logger),
 		func(next http.Handler) http.Handler {
+			// Named by method until routing; httpx.Router renames it after the route.
 			return otelhttp.NewHandler(next, "http", otelhttp.WithSpanNameFormatter(func(_ string, r *http.Request) string {
-				return r.Method + " " + chi.RouteContext(r.Context()).RoutePattern()
+				return r.Method
 			}))
 		},
 		httpx.RequestID(func(*http.Request) bool { return false }), // no caller is trusted to choose request IDs yet

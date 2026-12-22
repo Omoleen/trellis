@@ -1,0 +1,15 @@
+// Package tasks holds [[.Domain]]'s job handlers and event subscriptions.
+package tasks
+
+import (
+	"github.com/omoleen/trellis/events"
+	"github.com/omoleen/trellis/jobs"
+
+	"[[.Module]]/internal/domains/[[.Domain]]/transport"
+)
+
+// Register lists every [[.Domain]] job kind and subscription, one line each
+// (L12). Handlers are methods on a tasks struct holding f, one file per feature.
+func Register(reg *jobs.Registry, bus *events.Bus, f transport.Features) {
+	// trellis:tasks
+}

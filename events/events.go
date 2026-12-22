@@ -67,7 +67,11 @@ type Bus struct {
 	names    map[string]bool
 }
 
+// DeliveryQueue is the delivery jobs' queue when a subscription names none.
+const DeliveryQueue = "events"
+
 func NewBus(q *jobs.Queue, now func() time.Time, producer string) *Bus {
+	q.Declare(DeliveryQueue)
 	return &Bus{queue: q, now: now, producer: producer, names: map[string]bool{}}
 }
 
@@ -79,7 +83,7 @@ func (b *Bus) Subscribe(s Subscription) {
 	b.names[s.Name] = true
 	b.subs = append(b.subs, s)
 	jobs.HandleKind(b.queue, Delivery{Subscriber: s.Name}.Kind(),
-		jobs.HandlerOptions{Tx: s.Tx, Permissions: s.Permissions, Queue: cmp.Or(s.Queue, "events")},
+		jobs.HandlerOptions{Tx: s.Tx, Permissions: s.Permissions, Queue: cmp.Or(s.Queue, DeliveryQueue)},
 		func(ctx context.Context, p auth.Principal, job jobs.Job[Delivery]) error {
 			return s.Handle(ctx, p, job.Args.Event)
 		})

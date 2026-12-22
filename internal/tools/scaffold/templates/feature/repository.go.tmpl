@@ -1,0 +1,45 @@
+package [[.Feature]]
+
+import (
+	"context"
+	"errors"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/omoleen/trellis/apperr"
+	"github.com/omoleen/trellis/database"
+
+	[[.Feature]]db "[[.Module]]/internal/domains/[[.Domain]]/features/[[.Feature]]/db"
+)
+
+// Repository is the only writer of [[.Domain]].[[.Feature]] (D1).
+type Repository struct{ tx *database.TxManager }
+
+func NewRepository(tx *database.TxManager) *Repository { return &Repository{tx: tx} }
+
+func (r *Repository) q(ctx context.Context) *[[.Feature]]db.Queries { return [[.Feature]]db.New(r.tx.Conn(ctx)) }
+
+func (r *Repository) Create(ctx context.Context, e [[.Entity]]) ([[.Entity]], error) {
+	row, err := r.q(ctx).Create[[.Entity]](ctx, [[.Feature]]db.Create[[.Entity]]Params{TenantID: e.TenantID, ID: e.ID, Name: e.Name})
+	if err != nil {
+		return [[.Entity]]{}, err
+	}
+	return fromRow(row), nil
+}
+
+func (r *Repository) Get(ctx context.Context, id uuid.UUID) ([[.Entity]], error) {
+	row, err := r.q(ctx).Get[[.Entity]](ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return [[.Entity]]{}, apperr.NotFound("[[.EntityLower]] not found")
+	}
+	if err != nil {
+		return [[.Entity]]{}, err
+	}
+	return fromRow(row), nil
+}
+
+// fromRow keeps sqlc's row types inside the repository (D3).
+func fromRow(r [[.Feature]]db.[[.RowType]]) [[.Entity]] {
+	return [[.Entity]]{TenantID: r.TenantID, ID: r.ID, Name: r.Name, Version: r.Version, CreatedAt: r.CreatedAt}
+}

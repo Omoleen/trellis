@@ -1,0 +1,69 @@
+//go:build integration
+
+package app_test
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/omoleen/trellis/testkit"
+
+	"[[.Module]]/internal/app"
+	"[[.Module]]/internal/config"
+)
+
+func testConfig(role string, db testkit.Database, iss *testkit.Issuer) config.Config {
+	return config.Config{
+		Env: "local", ServiceName: "[[.Name]]", Version: "test", Role: role, InstanceID: role + "-1",
+		DatabaseURL: db.AppURL, DBMaxConns: 10, OIDCIssuer: iss.URL(), APIAudience: "https://[[.Name]].test",
+		QueueBackend: "postgres", WorkerQueues: "default:2,events:2", PubSubBackend: "postgres", CacheBackend: "memory",
+		RateLimitRPS: 1000, RateLimitBurst: 1000, LogLevel: "warn", LogFormat: "json", TraceSampleRatio: 1,
+		ShutdownIntake: 5 * time.Second, ShutdownProcessing: 10 * time.Second, ShutdownClose: 5 * time.Second,
+	}
+}
+
+// The API starts against migrated Postgres and reports ready; the worker
+// starts with the standard queues and stops cleanly.
+func TestTheAppStarts(t *testing.T) {
+	ctx := context.Background()
+	db := pg.DB(t)
+	iss := testkit.NewIssuer(t)
+	infra, err := app.NewInfra(ctx, testConfig("api", db, iss))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = infra.Close(context.Background()) })
+	mods := app.Modules(infra)
+	app.RegisterWorkers(infra, mods)
+	if err := infra.Attach(nil); err != nil {
+		t.Fatal(err)
+	}
+	handler, err := app.Router(ctx, infra, mods)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(handler)
+	t.Cleanup(srv.Close)
+	for path, want := range map[string]int{"/readyz": 200, "/healthz": 200, "/v1/nothing-here": 404} {
+		req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+path, nil)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Body.Close()
+		if res.StatusCode != want {
+			t.Errorf("GET %s = %d, want %d", path, res.StatusCode, want)
+		}
+	}
+
+	workerCtx, stop := context.WithCancel(ctx)
+	done := make(chan error, 1)
+	go func() { done <- app.RunWorker(workerCtx, testConfig("worker", db, iss)) }()
+	time.AfterFunc(2*time.Second, stop)
+	if err := <-done; err != nil {
+		t.Fatalf("worker: %v", err)
+	}
+}

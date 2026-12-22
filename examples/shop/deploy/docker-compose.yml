@@ -1,0 +1,72 @@
+name: shop
+
+services:
+  postgres:
+    image: postgres:17
+    environment: { POSTGRES_USER: app_owner, POSTGRES_PASSWORD: local, POSTGRES_DB: shop }
+    ports: ["${POSTGRES_PORT:-5432}:5432"]
+    volumes: ["pgdata:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app_owner -d shop"]
+      interval: 2s
+      retries: 30
+
+  # Collector + Tempo (traces) + Loki (logs) + Prometheus (metrics) + Grafana, in one container.
+  otel:
+    image: grafana/otel-lgtm:latest
+    ports:
+      - "3000:3000"   # Grafana: http://localhost:3000
+      - "4317:4317"   # OTLP gRPC
+      - "4318:4318"   # OTLP HTTP
+
+  # Local OIDC issuer: `make token` mints tokens with any claims.
+  idp:
+    image: ghcr.io/navikt/mock-oauth2-server:latest
+    ports: ["8090:8080"]
+
+  migrate:
+    build: &build
+      context: ../../..   # the platform repository: the example's go.mod replaces it with ../..
+      dockerfile: examples/shop/Dockerfile
+      args: { APP_DIR: examples/shop }
+    entrypoint: ["/usr/local/bin/migrate"]
+    command: ["up"]
+    env_file: ../.env.local
+    environment:
+      DATABASE_URL: postgres://app_rw:local@postgres:5432/shop
+      MIGRATOR_DATABASE_URL: postgres://app_owner:local@postgres:5432/shop
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel:4317
+    depends_on: { postgres: { condition: service_healthy }, otel: { condition: service_started } }
+    profiles: ["app"]
+
+  api:
+    build: *build
+    entrypoint: ["/usr/local/bin/api"]
+    env_file: ../.env.local
+    environment:
+      DATABASE_URL: postgres://app_rw:local@postgres:5432/shop
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel:4317
+      OIDC_ISSUER: http://idp:8080/default   # tokens for make up: make token MODE=up
+    ports: ["8080:8080"]
+    depends_on: { migrate: { condition: service_completed_successfully }, idp: { condition: service_started } }
+    profiles: ["app"]
+    develop:
+      watch:
+        - { action: rebuild, path: ../../.., ignore: ["var/", "examples/shop/deploy/", ".git/"] }
+
+  worker:
+    build: *build
+    entrypoint: ["/usr/local/bin/worker"]
+    env_file: ../.env.local
+    environment:
+      DATABASE_URL: postgres://app_rw:local@postgres:5432/shop
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel:4317
+      OIDC_ISSUER: http://idp:8080/default
+    depends_on: { migrate: { condition: service_completed_successfully }, idp: { condition: service_started } }
+    profiles: ["app"]
+    develop:
+      watch:
+        - { action: rebuild, path: ../../.., ignore: ["var/", "examples/shop/deploy/", ".git/"] }
+
+volumes:
+  pgdata: {}

@@ -104,12 +104,13 @@ type Queue struct {
 	logger   *slog.Logger
 	now      func() time.Time
 	handlers map[string]handler
+	declared map[string]bool // queues the platform owns, known before any handler uses them
 }
 
 // New creates the queue. Modules register handlers on it, then the app builds
 // the driver from Kinds() and attaches it.
 func New(logger *slog.Logger, now func() time.Time) *Queue {
-	return &Queue{logger: logger, now: now, handlers: map[string]handler{}}
+	return &Queue{logger: logger, now: now, handlers: map[string]handler{}, declared: map[string]bool{DefaultQueue: true}}
 }
 
 // Attach sets the driver, after every handler is registered.
@@ -118,9 +119,17 @@ func (q *Queue) Attach(d Driver) { q.driver = d }
 // DefaultQueue is the queue of handlers that do not name one.
 const DefaultQueue = "default"
 
-// Queues lists the queues the registered handlers use.
+// Declare names a queue the platform owns (default, events), so a worker
+// may consume it before any handler uses it: a new app with no
+// subscriptions still starts with the standard WORKER_QUEUES.
+func (q *Queue) Declare(name string) { q.declared[name] = true }
+
+// Queues lists the queues the registered handlers use, and the declared ones.
 func (q *Queue) Queues() []string {
 	set := map[string]bool{}
+	for n := range q.declared {
+		set[n] = true
+	}
 	for _, h := range q.handlers {
 		set[h.opts.Queue] = true
 	}
@@ -134,7 +143,7 @@ func (q *Queue) Queues() []string {
 
 // ParseQueues reads a worker deployment's queues, WORKER_QUEUES:
 // "default:10,external:4" (name:concurrency). Every queue must be used by a
-// registered handler, so a typo fails at startup instead of leaving a queue
+// registered handler or declared by the platform, so a typo fails at startup instead of leaving a queue
 // unconsumed.
 func (q *Queue) ParseQueues(spec string) ([]QueueConfig, error) {
 	used := map[string]bool{}

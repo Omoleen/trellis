@@ -1,0 +1,63 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"net/http"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+
+	"github.com/omoleen/trellis/apperr"
+	"github.com/omoleen/trellis/auth"
+	"github.com/omoleen/trellis/httpx"
+
+	"[[.Module]]/internal/domains/[[.Domain]]/features/[[.Feature]]"
+)
+
+type [[.EntityLower]]DTO struct {
+	ID        uuid.UUID `json:"id"`
+	Name      string    `json:"name"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+func to[[.Entity]]DTO(e [[.Feature]].[[.Entity]]) [[.EntityLower]]DTO {
+	return [[.EntityLower]]DTO{ID: e.ID, Name: e.Name, CreatedAt: e.CreatedAt}
+}
+
+type create[[.Entity]]Request struct {
+	Name string `json:"name"`
+}
+
+func (h handlers) create[[.Entity]](w http.ResponseWriter, r *http.Request) {
+	var req create[[.Entity]]Request
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
+		httpx.WriteError(w, r, h.logger, apperr.Invalid("invalid request body: "+err.Error()))
+		return
+	}
+	p, _ := auth.PrincipalFromContext(r.Context()) // the route's policy required one
+	e, err := h.f.[[.FeaturePascal]].Create(r.Context(), p, req.Name)
+	if err != nil {
+		httpx.WriteError(w, r, h.logger, err)
+		return
+	}
+	w.Header().Set("Location", "/v1/[[.Feature]]/"+e.ID.String())
+	write(w, http.StatusCreated, to[[.Entity]]DTO(e))
+}
+
+func (h handlers) get[[.Entity]](w http.ResponseWriter, r *http.Request) {
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		httpx.WriteError(w, r, h.logger, apperr.Invalid("invalid id", apperr.FieldViolation{Field: "id", Description: "a UUID"}))
+		return
+	}
+	p, _ := auth.PrincipalFromContext(r.Context())
+	e, err := h.f.[[.FeaturePascal]].Get(r.Context(), p, id)
+	if err != nil {
+		httpx.WriteError(w, r, h.logger, err)
+		return
+	}
+	write(w, http.StatusOK, to[[.Entity]]DTO(e))
+}

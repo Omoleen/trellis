@@ -1,0 +1,10 @@
+module [[.Module]]
+
+go 1.25
+
+require github.com/omoleen/trellis [[.TrellisVersion]]
+[[- if .TrellisPath]]
+
+// A local checkout of the platform (trellis new app -trellis <path>).
+replace github.com/omoleen/trellis => [[printf "%q" .TrellisPath]]
+[[- end]]

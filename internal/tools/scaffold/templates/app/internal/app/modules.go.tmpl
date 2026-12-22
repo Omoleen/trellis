@@ -1,0 +1,33 @@
+package app
+
+import (
+	"slices"
+
+	"github.com/omoleen/trellis/jobs"
+	"github.com/omoleen/trellis/module"
+)
+
+// Modules builds the domains in dependency order and wires their ports
+// (a domain's clients/ adapter takes another domain's public service).
+// `trellis new domain` adds each new domain at the marker.
+func Modules(i *Infra) []module.Module {
+	var mods []module.Module
+	// trellis:modules
+	return mods
+}
+
+// strict reports whether a domain may not read other domains (D12).
+func strict(i *Infra, domain string) bool { return slices.Contains(i.Config.StrictDomains, domain) }
+
+// RegisterWorkers lets every module register its job handlers and
+// subscriptions. Both binaries do it: the API enqueues and publishes the
+// same kinds the worker runs.
+func RegisterWorkers(i *Infra, mods []module.Module) *jobs.Registry {
+	reg := &jobs.Registry{Queue: i.Queue}
+	for _, m := range mods {
+		if wm, ok := m.(module.WorkerModule); ok {
+			wm.RegisterWorkers(reg, i.Events)
+		}
+	}
+	return reg
+}

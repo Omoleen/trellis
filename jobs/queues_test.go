@@ -74,3 +74,24 @@ func TestExternalHandlersNeedTheirOwnQueue(t *testing.T) {
 	q := jobs.New(slog.New(slog.DiscardHandler), time.Now)
 	jobs.Handle(q, jobs.HandlerOptions{Tx: database.NewTxManager(nil, nil, "billing_rw", false), External: true}, noop[mail])
 }
+
+// A platform queue is consumable before any handler uses it, so a new app's
+// worker starts with the standard WORKER_QUEUES; a typo still fails.
+func TestDeclaredQueuesNeedNoHandlers(t *testing.T) {
+	t.Parallel()
+	q := jobs.New(slog.New(slog.DiscardHandler), time.Now)
+	if _, err := q.ParseQueues("default:2"); err != nil {
+		t.Fatalf("the default queue with no handlers: %v", err)
+	}
+	if _, err := q.ParseQueues("events:2"); err == nil {
+		t.Fatal("an undeclared queue with no handlers was accepted")
+	}
+	q.Declare("events")
+	got, err := q.ParseQueues("default:2,events:3")
+	if err != nil || !slices.Equal(got, []jobs.QueueConfig{{Name: "default", MaxWorkers: 2}, {Name: "events", MaxWorkers: 3}}) {
+		t.Fatalf("after Declare: %+v, %v", got, err)
+	}
+	if _, err := q.ParseQueues("evnets:3"); err == nil {
+		t.Fatal("a typo was accepted")
+	}
+}
