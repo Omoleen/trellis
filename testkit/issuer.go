@@ -64,7 +64,8 @@ type TokenClaims struct {
 	Permissions []string
 	Scopes      []string
 	ClientID    string
-	TTL         time.Duration // default 5 minutes; negative for an expired token
+	TTL         time.Duration  // default 5 minutes; negative for an expired token
+	Extra       map[string]any // set or override any claim, for malformed-token tests
 }
 
 // Token returns a signed access token with the given claims.
@@ -74,7 +75,7 @@ func (i *Issuer) Token(t testing.TB, c TokenClaims) string {
 		c.TTL = 5 * time.Minute
 	}
 	now := time.Now()
-	raw, err := jwt.Signed(i.signer).Claims(map[string]any{
+	claims := map[string]any{
 		"iss":         i.srv.URL,
 		"sub":         c.Subject.String(),
 		"aud":         []string{c.Audience},
@@ -84,7 +85,11 @@ func (i *Issuer) Token(t testing.TB, c TokenClaims) string {
 		"permissions": c.Permissions,
 		"scope":       strings.Join(c.Scopes, " "),
 		"client_id":   c.ClientID,
-	}).Serialize()
+	}
+	for k, v := range c.Extra {
+		claims[k] = v
+	}
+	raw, err := jwt.Signed(i.signer).Claims(claims).Serialize()
 	if err != nil {
 		t.Fatal(err)
 	}

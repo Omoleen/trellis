@@ -6,7 +6,7 @@ db = "mewt.sqlite"
 level = "warn"
 
 [targets]
-include = ["apperr", "database", "migrate", "testkit"]
+include = ["apperr", "auth", "database", "httpx", "migrate", "observability", "testkit"]
 ignore = ["_test.go", "testdata"]
 
 [test]
