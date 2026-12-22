@@ -1,0 +1,326 @@
+package database
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"regexp"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// DBTX is satisfied by *pgxpool.Pool and pgx.Tx and matches the interface sqlc
+// generates for pgx/v5 (including :copyfrom and :batch queries).
+type DBTX interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+	CopyFrom(ctx context.Context, table pgx.Identifier, columns []string, src pgx.CopyFromSource) (int64, error)
+	SendBatch(ctx context.Context, b *pgx.Batch) pgx.BatchResults
+}
+
+// Scope says which tenant a transaction runs as. Platform() is for platform
+// tables only; RLS hides every tenant row from it.
+type Scope struct {
+	tenantID uuid.UUID
+	tenant   bool
+}
+
+func Tenant(id uuid.UUID) Scope {
+	if id == uuid.Nil {
+		panic("database.Tenant: nil tenant id")
+	}
+	return Scope{tenantID: id, tenant: true}
+}
+
+func Platform() Scope { return Scope{} }
+
+type hooks struct {
+	before []func(context.Context) error
+	after  []func(context.Context)
+}
+
+type txState struct {
+	tx       pgx.Tx // the transaction, or the innermost savepoint
+	scope    Scope
+	readOnly bool
+	role     string // the role statements currently run as
+	strict   bool   // the owning domain is strict: no other role may join
+	hooks    *hooks
+}
+
+type txKey struct{}
+
+var ErrNoTx = errors.New("database: no transaction in context")
+
+const (
+	maxRetries    = 3
+	commitTimeout = 10 * time.Second
+)
+
+type TxManager struct {
+	pool     *pgxpool.Pool // primary
+	replicas *ReplicaSet   // nil: every transaction uses the primary (§10.8)
+	role     string        // the domain's role, e.g. billing_rw (§3.1)
+	strict   bool          // refuse to share a transaction with another role
+}
+
+var roleName = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+
+func NewTxManager(pool *pgxpool.Pool, replicas *ReplicaSet, role string, strict bool) *TxManager {
+	if !roleName.MatchString(role) {
+		panic("database: invalid role name " + role)
+	}
+	return &TxManager{pool: pool, replicas: replicas, role: role, strict: strict}
+}
+
+// WithinTx runs fn in a read-write transaction scoped to scope. A nested call
+// joins the outer transaction. The outermost call retries fn on serialization
+// failures and deadlocks.
+func (m *TxManager) WithinTx(ctx context.Context, scope Scope, fn func(ctx context.Context) error) error {
+	return m.within(ctx, scope, false, fn)
+}
+
+// ReadTx runs fn in a read-only transaction. Commit hooks never run for it.
+func (m *TxManager) ReadTx(ctx context.Context, scope Scope, fn func(ctx context.Context) error) error {
+	return m.within(ctx, scope, true, fn)
+}
+
+func (m *TxManager) within(ctx context.Context, scope Scope, readOnly bool, fn func(ctx context.Context) error) error {
+	if cur, ok := current(ctx); ok {
+		if cur.scope != scope {
+			return errors.New("database: nested transaction changes tenant scope")
+		}
+		if cur.readOnly && !readOnly {
+			return errors.New("database: read-write transaction nested in a read-only one")
+		}
+		if cur.role == m.role {
+			return fn(ctx)
+		}
+		if cur.strict || m.strict {
+			return fmt.Errorf("database: %s joined a %s transaction (strict domains)", m.role, cur.role)
+		}
+		return m.asRole(ctx, cur, fn)
+	}
+	for attempt := 1; ; attempt++ {
+		err := m.run(ctx, scope, readOnly, fn)
+		if errors.Is(err, errReplicaBehind) {
+			ctx = Primary(ctx) // the replica has not replayed the caller's last write yet
+			attempt--
+			continue
+		}
+		if err == nil || attempt > maxRetries || !retryable(err) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return errors.Join(err, ctx.Err())
+		case <-time.After(time.Duration(attempt) * 25 * time.Millisecond):
+		}
+	}
+}
+
+func (m *TxManager) run(ctx context.Context, scope Scope, readOnly bool, fn func(ctx context.Context) error) (err error) {
+	opts := pgx.TxOptions{}
+	if readOnly {
+		opts.AccessMode = pgx.ReadOnly
+	}
+	pool, onReplica := m.pool, false
+	if readOnly && m.replicas != nil && !primaryOnly(ctx) {
+		if r := m.replicas.pick(); r != nil {
+			pool, onReplica = r, true
+		}
+	}
+	tx, err := pool.BeginTx(ctx, opts)
+	if err != nil {
+		return fmt.Errorf("begin: %w", err)
+	}
+	defer func() {
+		rbErr := tx.Rollback(context.WithoutCancel(ctx))
+		if rbErr != nil && !errors.Is(rbErr, pgx.ErrTxClosed) {
+			err = errors.Join(err, fmt.Errorf("rollback: %w", rbErr))
+		}
+	}()
+	if onReplica {
+		if err := checkReplayed(ctx, tx); err != nil {
+			return err
+		}
+	}
+	if err := setRole(ctx, tx, m.role); err != nil {
+		return err
+	}
+	if scope.tenant {
+		if _, err := tx.Exec(ctx, "SELECT set_config('app.tenant_id', $1, true)", scope.tenantID.String()); err != nil {
+			return fmt.Errorf("set tenant: %w", err)
+		}
+	}
+	state := &txState{tx: tx, scope: scope, readOnly: readOnly, role: m.role, strict: m.strict, hooks: &hooks{}}
+	if !readOnly {
+		state.hooks.before = append(state.hooks.before, contextHooks(ctx)...)
+	}
+	txCtx := context.WithValue(ctx, txKey{}, state)
+	if err := fn(txCtx); err != nil {
+		return err
+	}
+	if !readOnly {
+		for _, h := range state.hooks.before {
+			if err := h(txCtx); err != nil {
+				return err
+			}
+		}
+	}
+	commitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), commitTimeout)
+	defer cancel()
+	if err := tx.Commit(commitCtx); err != nil {
+		return fmt.Errorf("commit: %w", err)
+	}
+	if !readOnly {
+		if m.replicas != nil {
+			recordWritePosition(context.WithoutCancel(ctx), m.pool)
+		}
+		for _, h := range state.hooks.after {
+			h(context.WithoutCancel(ctx))
+		}
+	}
+	return nil
+}
+
+// Savepoint runs fn in a savepoint of the current transaction. If fn fails,
+// only its work (and the hooks it registered) is rolled back.
+func (m *TxManager) Savepoint(ctx context.Context, fn func(ctx context.Context) error) (err error) {
+	cur, ok := current(ctx)
+	if !ok {
+		return ErrNoTx
+	}
+	sp, err := cur.tx.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("savepoint: %w", err)
+	}
+	defer func() {
+		rbErr := sp.Rollback(context.WithoutCancel(ctx))
+		if rbErr != nil && !errors.Is(rbErr, pgx.ErrTxClosed) {
+			err = errors.Join(err, fmt.Errorf("rollback savepoint: %w", rbErr))
+		}
+	}()
+	child := &txState{tx: sp, scope: cur.scope, readOnly: cur.readOnly, role: cur.role, strict: cur.strict, hooks: &hooks{}}
+	if err := fn(context.WithValue(ctx, txKey{}, child)); err != nil {
+		return err
+	}
+	if err := sp.Commit(ctx); err != nil { // RELEASE SAVEPOINT
+		return fmt.Errorf("release savepoint: %w", err)
+	}
+	cur.hooks.before = append(cur.hooks.before, child.hooks.before...)
+	cur.hooks.after = append(cur.hooks.after, child.hooks.after...)
+	return nil
+}
+
+// asRole runs fn inside the caller's transaction as this manager's role, then
+// switches back, so a cross-domain call stays atomic but each domain's code
+// keeps its own privileges.
+func (m *TxManager) asRole(ctx context.Context, cur *txState, fn func(ctx context.Context) error) error {
+	if err := setRole(ctx, cur.tx, m.role); err != nil {
+		return err
+	}
+	inner := *cur
+	inner.role = m.role
+	err := fn(context.WithValue(ctx, txKey{}, &inner))
+	if resetErr := setRole(ctx, cur.tx, cur.role); resetErr != nil {
+		return errors.Join(err, resetErr)
+	}
+	return err
+}
+
+func setRole(ctx context.Context, tx pgx.Tx, role string) error {
+	if _, err := tx.Exec(ctx, "SET LOCAL ROLE "+pgx.Identifier{role}.Sanitize()); err != nil {
+		return fmt.Errorf("set role %s: %w", role, err)
+	}
+	return nil
+}
+
+// Conn returns the current transaction, or the pool outside one. Outside a
+// transaction the connection has no table privileges (app_rw is NOINHERIT).
+func (m *TxManager) Conn(ctx context.Context) DBTX {
+	if cur, ok := current(ctx); ok {
+		return cur.tx
+	}
+	return m.pool
+}
+
+// TxFromContext returns the current transaction (used by jobs.Enqueue).
+func TxFromContext(ctx context.Context) (pgx.Tx, bool) {
+	cur, ok := current(ctx)
+	if !ok {
+		return nil, false
+	}
+	return cur.tx, true
+}
+
+// InTx reports whether ctx carries a transaction.
+func InTx(ctx context.Context) bool {
+	_, ok := current(ctx)
+	return ok
+}
+
+// CurrentTenant returns the tenant of the current transaction, if it has one.
+func CurrentTenant(ctx context.Context) (uuid.UUID, bool) {
+	cur, ok := current(ctx)
+	if !ok || !cur.scope.tenant {
+		return uuid.Nil, false
+	}
+	return cur.scope.tenantID, true
+}
+
+type ctxHooksKey struct{}
+
+// WithCommitHook attaches fn to every read-write transaction started under
+// ctx: it runs inside the transaction, just before commit, and its error
+// aborts the commit. The idempotency middleware uses it to mark its claim
+// committed together with the request's writes (§6.5).
+func WithCommitHook(ctx context.Context, fn func(ctx context.Context) error) context.Context {
+	prev := contextHooks(ctx)
+	next := make([]func(context.Context) error, 0, len(prev)+1)
+	next = append(append(next, prev...), fn)
+	return context.WithValue(ctx, ctxHooksKey{}, next)
+}
+
+func contextHooks(ctx context.Context) []func(context.Context) error {
+	hs, _ := ctx.Value(ctxHooksKey{}).([]func(context.Context) error)
+	return hs
+}
+
+// BeforeCommit registers fn to run inside the transaction just before commit.
+// An error from fn aborts the commit.
+func BeforeCommit(ctx context.Context, fn func(ctx context.Context) error) error {
+	cur, ok := current(ctx)
+	if !ok {
+		return ErrNoTx
+	}
+	cur.hooks.before = append(cur.hooks.before, fn)
+	return nil
+}
+
+// AfterCommit registers fn to run after the transaction commits.
+func AfterCommit(ctx context.Context, fn func(ctx context.Context)) error {
+	cur, ok := current(ctx)
+	if !ok {
+		return ErrNoTx
+	}
+	cur.hooks.after = append(cur.hooks.after, fn)
+	return nil
+}
+
+func current(ctx context.Context) (*txState, bool) {
+	s, ok := ctx.Value(txKey{}).(*txState)
+	return s, ok
+}
+
+// retryable covers serialization failures and deadlocks, and also queries a
+// hot standby cancelled because of replay conflicts (also SQLSTATE 40001).
+func retryable(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && (pgErr.Code == "40001" || pgErr.Code == "40P01")
+}

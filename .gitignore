@@ -1,0 +1,14 @@
+# Build and test output
+*.test
+*.out
+coverage.*
+/bin/
+
+# Local environment
+.env
+.env.*
+
+# Editors and OS
+.idea/
+.vscode/
+.DS_Store
