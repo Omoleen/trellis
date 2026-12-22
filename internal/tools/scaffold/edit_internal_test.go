@@ -88,3 +88,16 @@ func TestNextMigrationAndAppSchemas(t *testing.T) {
 		t.Fatalf("appSchemas = %v, %v (the platform's core files are not the app's)", s, err)
 	}
 }
+
+// A test binary is a development build: with no checkout to point at, an
+// app cannot name a platform version it could fetch.
+func TestADevelopmentBuildNeedsACheckout(t *testing.T) {
+	t.Parallel()
+	if v := platformVersion(); v != "" {
+		t.Fatalf("a test binary reported platform version %q", v)
+	}
+	_, err := NewApp(t.Context(), AppOptions{Dir: filepath.Join(t.TempDir(), "demo"), Module: "example.com/x"}, nil)
+	if err == nil || !strings.Contains(err.Error(), "-trellis") {
+		t.Fatalf("got %v, want a request for -trellis", err)
+	}
+}

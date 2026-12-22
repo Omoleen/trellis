@@ -22,6 +22,20 @@ Phase 1 (the core) is built and tested:
 | Testing and checks | `testkit`, `archtest`, `cmd/trellis` (add-migrations, check-migrations, check-queries, check-gate, check-mutation-floor) |
 | Modules | `rpcx` (ConnectRPC: gRPC, gRPC-Web and Connect on the REST port) |
 
+## Start an app
+
+```sh
+go install github.com/omoleen/trellis/cmd/trellis@latest
+trellis new app -module github.com/you/shop shop
+cd shop
+trellis new domain billing
+trellis new feature billing invoices
+make deps migrate && make dev
+```
+
+The app requires the platform release its `trellis` was built from. With a
+development build, pass `-trellis <path to a checkout>` instead.
+
 ## Checks
 
 ```sh

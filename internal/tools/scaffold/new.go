@@ -2,13 +2,17 @@ package scaffold
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime/debug"
 	"strings"
+
+	"golang.org/x/mod/semver"
 
 	"github.com/omoleen/trellis/internal/tools/addmigrations"
 	"github.com/omoleen/trellis/migrations"
@@ -57,7 +61,14 @@ func NewApp(ctx context.Context, o AppOptions, run Runner) ([]string, error) {
 		return nil, fmt.Errorf("%s is not empty", o.Dir)
 	}
 	if o.TrellisVersion == "" {
-		o.TrellisVersion = "v0.0.0"
+		o.TrellisVersion = platformVersion()
+	}
+	if o.TrellisVersion == "" && o.TrellisPath == "" {
+		return nil, errors.New("this trellis is a development build with no version: pass -trellis <checkout>, " +
+			"or install a release (go install github.com/omoleen/trellis/cmd/trellis@latest)")
+	}
+	if o.TrellisVersion == "" {
+		o.TrellisVersion = "v0.0.0" // replaced by the checkout
 	}
 	if o.TrellisPath != "" {
 		abs, err := filepath.Abs(o.TrellisPath)
@@ -269,4 +280,15 @@ func routes(domain, feature, fp, entity string, first bool) string {
 	fmt.Fprintf(&b, "rt.Handle(\"POST\", \"/v1/%[2]s\", auth.Require(%[1]s.Perm%[3]sWrite), once(\"%[1]s.%[2]s.create\", h.create%[4]s))\n", domain, feature, fp, entity)
 	fmt.Fprintf(&b, "rt.Handle(\"GET\", \"/v1/%[2]s/{id}\", auth.Require(%[1]s.Perm%[3]sRead), http.HandlerFunc(h.get%[4]s))", domain, feature, fp, entity)
 	return b.String()
+}
+
+// platformVersion is the platform release this binary was built from
+// (go install .../cmd/trellis@v0.1.0 gives v0.1.0); "" for a development
+// build, whose platform is whatever checkout it came from.
+func platformVersion() string {
+	info, ok := debug.ReadBuildInfo()
+	if !ok || info.Main.Path != "github.com/omoleen/trellis" || !semver.IsValid(info.Main.Version) || strings.Contains(info.Main.Version, "+dirty") {
+		return ""
+	}
+	return info.Main.Version
 }
