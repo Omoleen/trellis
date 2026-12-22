@@ -1,0 +1,106 @@
+// Package postgres is the core queue driver: River, with one native River job
+// kind per platform job kind, River's own retries, backoff, uniqueness and
+// dead-letter states, and completion inside the handler's transaction.
+package postgres
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/riverdriver/riverpgxv5"
+
+	"github.com/omoleen/trellis/jobs"
+)
+
+// args is the one Go type behind every kind. Kind comes from the field, so
+// River stores and shows the platform kind ("billing.send_invoice_email").
+// The message travels as the job's args; DedupKey drives River's uniqueness.
+type args struct {
+	kind     string
+	Message  jobs.Message `json:"message"`
+	DedupKey string       `json:"dedup_key" river:"unique"`
+}
+
+func (a args) Kind() string { return a.kind }
+
+type Driver struct {
+	pool    *pgxpool.Pool
+	workers *river.Workers
+	client  *river.Client[pgx.Tx]
+	deliver jobs.Deliver
+}
+
+// New builds the driver. kinds are the registered job kinds (Queue.Kinds());
+// consume is false in the API binary (insert only).
+func New(pool *pgxpool.Pool, kinds []string, queues []jobs.QueueConfig, consume bool) (*Driver, error) {
+	d := &Driver{pool: pool, workers: river.NewWorkers()}
+	for _, k := range kinds {
+		river.AddWorkerArgs(d.workers, args{kind: k}, &worker{d: d})
+	}
+	cfg := &river.Config{Workers: d.workers, Schema: "river"}
+	if consume {
+		cfg.Queues = map[string]river.QueueConfig{}
+		for _, q := range queues {
+			cfg.Queues[q.Name] = river.QueueConfig{MaxWorkers: q.MaxWorkers}
+		}
+	}
+	c, err := river.NewClient(riverpgxv5.New(pool), cfg)
+	if err != nil {
+		return nil, fmt.Errorf("river client: %w", err)
+	}
+	d.client = c
+	return d, nil
+}
+
+func (d *Driver) InsertTx(ctx context.Context, tx pgx.Tx, msgs []jobs.Message) error {
+	for _, m := range msgs {
+		opts := &river.InsertOpts{Queue: m.Queue, ScheduledAt: m.RunAt, MaxAttempts: m.MaxAttempts}
+		if m.DedupKey != "" {
+			opts.UniqueOpts = river.UniqueOpts{ByArgs: true}
+		}
+		if _, err := d.client.InsertTx(ctx, tx, args{kind: m.Kind, Message: m, DedupKey: m.DedupKey}, opts); err != nil {
+			return fmt.Errorf("insert %s: %w", m.Kind, err)
+		}
+	}
+	return nil
+}
+
+func (d *Driver) Run(_ []jobs.QueueConfig, deliver jobs.Deliver) error {
+	d.deliver = deliver
+	if err := d.client.Start(context.Background()); err != nil {
+		return err
+	}
+	<-d.client.Stopped()
+	return nil
+}
+
+func (d *Driver) Stop(ctx context.Context) error {
+	if err := d.client.Stop(ctx); err != nil { // soft: finish running jobs
+		return errors.Join(err, d.client.StopAndCancel(context.WithoutCancel(ctx)))
+	}
+	return nil
+}
+
+type worker struct {
+	river.WorkerDefaults[args]
+	d *Driver
+}
+
+func (w *worker) Work(ctx context.Context, job *river.Job[args]) error {
+	m := job.Args.Message
+	m.Attempt = job.Attempt
+	done := func(ctx context.Context, tx pgx.Tx) (bool, error) {
+		_, err := river.JobCompleteTx[*riverpgxv5.Driver](ctx, tx, job)
+		return err == nil, err
+	}
+	err := w.d.deliver(ctx, m, done)
+	var cancel *jobs.CancelError
+	if errors.As(err, &cancel) {
+		return river.JobCancel(cancel.Err)
+	}
+	return err
+}

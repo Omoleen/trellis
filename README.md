@@ -9,7 +9,7 @@ its `RULES.md`.
 
 ## Status
 
-Phase 1. Done: `apperr`, `database`, `testkit`, `database/backfill`, `migrate`.
+Phase 1. Done: `apperr`, `auth`, `database`, `database/backfill`, `events`, `httpx`, `jobs` (River driver, `jobstest`), `migrate`, `migrations`, `observability`, `testkit`; module `rpcx`.
 
 ## Tests
 
