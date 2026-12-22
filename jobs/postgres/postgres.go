@@ -37,12 +37,17 @@ type Driver struct {
 // New builds the driver. kinds are the registered job kinds (Queue.Kinds());
 // consume is false in the API binary (insert only).
 func New(pool *pgxpool.Pool, kinds []string, queues []jobs.QueueConfig, consume bool) (*Driver, error) {
-	d := &Driver{pool: pool, workers: river.NewWorkers()}
-	for _, k := range kinds {
-		river.AddWorkerArgs(d.workers, args{kind: k}, &worker{d: d})
-	}
-	cfg := &river.Config{Workers: d.workers, Schema: "river"}
+	d := &Driver{pool: pool}
+	cfg := &river.Config{Schema: "river"}
+	// An insert-only client has no workers: River would otherwise refuse any
+	// kind missing from them. jobs.Enqueue already refuses kinds without a
+	// handler, for every driver.
 	if consume {
+		d.workers = river.NewWorkers()
+		for _, k := range kinds {
+			river.AddWorkerArgs(d.workers, args{kind: k}, &worker{d: d})
+		}
+		cfg.Workers = d.workers
 		cfg.Queues = map[string]river.QueueConfig{}
 		for _, q := range queues {
 			cfg.Queues[q.Name] = river.QueueConfig{MaxWorkers: q.MaxWorkers}

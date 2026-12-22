@@ -53,6 +53,11 @@ func unary(fn func(ctx context.Context, in string) (string, error)) connect.Serv
 
 func newServer(t *testing.T, policies rpcx.Policies) *httptest.Server {
 	t.Helper()
+	return newDrainableServer(t, policies, make(chan struct{}))
+}
+
+func newDrainableServer(t *testing.T, policies rpcx.Policies, drain chan struct{}) *httptest.Server {
+	t.Helper()
 	logger := slog.New(slog.DiscardHandler)
 	srv := connect.NewServer(rpcx.Errors(logger), rpcx.Guard(verifier{}, policies, logger))
 	srv.Register(
@@ -76,13 +81,17 @@ func newServer(t *testing.T, policies rpcx.Policies) *httptest.Server {
 			if err := stream.Send(wrapperspb.String("started")); err != nil {
 				return err
 			}
-			<-ctx.Done() // a stream that never ends on its own
-			return ctx.Err()
+			select { // a stream that never ends on its own
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-rpcx.Draining(ctx):
+				return connect.NewError(connect.CodeUnavailable, "server draining")
+			}
 		}},
 		connect.Method{Spec: connect.Spec{Procedure: noPolicy, StreamType: connect.StreamTypeUnary}, Handler: unary(func(context.Context, string) (string, error) { return "leak", nil })},
 	)
 	r := chi.NewRouter()
-	rpcx.Mount(r, srv, rpcx.MountOptions{MaxMessageBytes: 1 << 20, MaxStreamDuration: 300 * time.Millisecond})
+	rpcx.Mount(r, srv, rpcx.MountOptions{MaxMessageBytes: 1 << 20, MaxStreamDuration: 300 * time.Millisecond, Draining: drain})
 	ts := httptest.NewServer(r)
 	t.Cleanup(ts.Close)
 	return ts
@@ -165,5 +174,29 @@ func TestCheckPolicies(t *testing.T) {
 	}
 	if err := rpcx.CheckPolicies(srv, rpcx.Policies{say: auth.Public(), noPolicy: auth.Authenticated()}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestStreamsEndWhenTheServerDrains(t *testing.T) {
+	drain := make(chan struct{})
+	ts := newDrainableServer(t, rpcx.Policies{say: auth.Require("echo.say"), wait: auth.Authenticated()}, drain)
+	req, _ := http.NewRequest("POST", ts.URL+wait, strings.NewReader("\x00\x00\x00\x00\x04\"go\""))
+	req.Header.Set("Content-Type", "application/connect+json")
+	req.Header.Set("Authorization", "Bearer good")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	close(drain) // shutdown starts while the stream is open
+	raw, _ := io.ReadAll(res.Body)
+	if !strings.Contains(string(raw), "unavailable") || !strings.Contains(string(raw), "server draining") {
+		t.Fatalf("stream body = %q, want it ended with unavailable", raw)
+	}
+}
+
+func TestDrainingOutsideAnRPCNeverFires(t *testing.T) {
+	if rpcx.Draining(context.Background()) != nil {
+		t.Fatal("Draining outside an RPC must be nil")
 	}
 }

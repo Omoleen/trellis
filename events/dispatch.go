@@ -116,7 +116,7 @@ func (d *Dispatcher) dispatch(ctx context.Context, s Subscription) (int, error) 
 		for _, r := range batch {
 			by := auth.System("dispatcher", r.env.TenantID, r.env.ActorID)
 			if err := jobs.Enqueue(ctx, d.bus.queue, by, Delivery{Subscriber: s.Name, Event: r.env}, jobs.EnqueueOptions{
-				Queue: "events", DedupKey: s.Name + ":" + r.env.EventID.String(),
+				DedupKey: s.Name + ":" + r.env.EventID.String(),
 			}); err != nil {
 				return err
 			}

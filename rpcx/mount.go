@@ -13,8 +13,9 @@ import (
 
 // MountOptions bounds what one call may cost (G2).
 type MountOptions struct {
-	MaxMessageBytes   int           // per message, both directions; required
-	MaxStreamDuration time.Duration // streaming procedures; required, never past the token's expiry
+	MaxMessageBytes   int             // per message, both directions; required
+	MaxStreamDuration time.Duration   // streaming procedures; required, never past the token's expiry
+	Draining          <-chan struct{} // closed when shutdown starts (app.HTTPRunner.Draining); required
 }
 
 // Mount serves server's procedures on r, next to the REST routes, on the
@@ -23,8 +24,8 @@ type MountOptions struct {
 // their deadline here, in HTTP middleware: a deadline set in an interceptor
 // does not interrupt a blocked Send or Receive.
 func Mount(r chi.Router, server *connect.Server, opts MountOptions) {
-	if opts.MaxMessageBytes <= 0 || opts.MaxStreamDuration <= 0 {
-		panic("rpcx.Mount: MaxMessageBytes and MaxStreamDuration are required")
+	if opts.MaxMessageBytes <= 0 || opts.MaxStreamDuration <= 0 || opts.Draining == nil {
+		panic("rpcx.Mount: MaxMessageBytes, MaxStreamDuration and Draining are required")
 	}
 	streaming := map[string]bool{}
 	services := map[string]bool{}
@@ -40,12 +41,13 @@ func Mount(r chi.Router, server *connect.Server, opts MountOptions) {
 		connecthttp.WithWebSocketAllowedHeaders("Authorization", "Idempotency-Key"),
 	)
 	bounded := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		ctx := context.WithValue(req.Context(), drainingKey{}, opts.Draining)
 		if streaming[req.URL.Path] {
-			ctx, cancel := context.WithTimeout(req.Context(), opts.MaxStreamDuration)
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, opts.MaxStreamDuration)
 			defer cancel()
-			req = req.WithContext(ctx)
 		}
-		mux.ServeHTTP(w, req)
+		mux.ServeHTTP(w, req.WithContext(ctx))
 	})
 	for prefix := range services {
 		r.Handle(prefix+"*", bounded) // chi wildcard; the path is not stripped
@@ -63,13 +65,13 @@ func CORSHeaders() (allow, expose []string) {
 	return allow, expose
 }
 
-// draining is closed when the server starts shutting down (G5).
-var draining = make(chan struct{})
+type drainingKey struct{}
 
-// Draining is closed at shutdown, before the HTTP server's graceful stop.
-// Stream handlers select on it and end with Unavailable ("server draining"),
-// so clients reconnect to another replica.
-func Draining() <-chan struct{} { return draining }
-
-// StartDraining is called once by the HTTP runner when shutdown begins.
-func StartDraining() { close(draining) }
+// Draining returns the channel closed when the server starts shutting down
+// (G5). Stream handlers select on it and end with Unavailable ("server
+// draining"), so clients reconnect to another replica. Outside an RPC it
+// returns nil, which never fires.
+func Draining(ctx context.Context) <-chan struct{} {
+	ch, _ := ctx.Value(drainingKey{}).(<-chan struct{})
+	return ch
+}

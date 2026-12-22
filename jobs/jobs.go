@@ -7,6 +7,9 @@ import (
 	"fmt"
 	"log/slog"
 	"runtime/debug"
+	"sort"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -78,10 +81,14 @@ type HandlerOptions struct {
 	Permissions []string      // what the job's system principal may do
 	Timeout     time.Duration // default 1 minute
 	External    bool          // calls the outside world: runs outside a transaction (J3)
+	// Queue is where this kind's jobs go: the queue belongs to the task, not
+	// to the call that enqueues it. Default "default". External handlers must
+	// name another queue, so slow outbound calls never share worker slots
+	// with fast database jobs.
+	Queue string
 }
 
 type EnqueueOptions struct {
-	Queue       string    // default "default"
 	DedupKey    string    // default: none (every enqueue is a new job)
 	RunAt       time.Time // default: now
 	MaxAttempts int       // default 25
@@ -107,6 +114,52 @@ func New(logger *slog.Logger, now func() time.Time) *Queue {
 
 // Attach sets the driver, after every handler is registered.
 func (q *Queue) Attach(d Driver) { q.driver = d }
+
+// DefaultQueue is the queue of handlers that do not name one.
+const DefaultQueue = "default"
+
+// Queues lists the queues the registered handlers use.
+func (q *Queue) Queues() []string {
+	set := map[string]bool{}
+	for _, h := range q.handlers {
+		set[h.opts.Queue] = true
+	}
+	names := make([]string, 0, len(set))
+	for n := range set {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// ParseQueues reads a worker deployment's queues, WORKER_QUEUES:
+// "default:10,external:4" (name:concurrency). Every queue must be used by a
+// registered handler, so a typo fails at startup instead of leaving a queue
+// unconsumed.
+func (q *Queue) ParseQueues(spec string) ([]QueueConfig, error) {
+	used := map[string]bool{}
+	for _, n := range q.Queues() {
+		used[n] = true
+	}
+	var out []QueueConfig
+	seen := map[string]bool{}
+	for _, part := range strings.Split(spec, ",") {
+		name, n, ok := strings.Cut(strings.TrimSpace(part), ":")
+		workers, err := strconv.Atoi(n)
+		if !ok || name == "" || err != nil || workers <= 0 {
+			return nil, fmt.Errorf("jobs: queue %q: want name:concurrency, e.g. default:10", part)
+		}
+		if seen[name] {
+			return nil, fmt.Errorf("jobs: queue %q listed twice", name)
+		}
+		if !used[name] {
+			return nil, fmt.Errorf("jobs: queue %q has no handlers (queues in use: %v)", name, q.Queues())
+		}
+		seen[name] = true
+		out = append(out, QueueConfig{Name: name, MaxWorkers: workers})
+	}
+	return out, nil
+}
 
 // Kinds lists the registered kinds; the driver registers one worker per kind.
 func (q *Queue) Kinds() []string {
@@ -135,6 +188,12 @@ func HandleKind[A Args](q *Queue, kind string, opts HandlerOptions, h func(ctx c
 	if opts.Timeout <= 0 {
 		opts.Timeout = time.Minute
 	}
+	if opts.Queue == "" {
+		opts.Queue = DefaultQueue
+	}
+	if opts.External && opts.Queue == DefaultQueue {
+		panic("jobs: external handler " + kind + " must name its own queue (HandlerOptions.Queue)")
+	}
 	q.handlers[kind] = handler{opts: opts, run: func(ctx context.Context, p auth.Principal, m Message) error {
 		var args A
 		if err := json.Unmarshal(m.Payload, &args); err != nil {
@@ -154,20 +213,23 @@ func Enqueue[A Args](ctx context.Context, q *Queue, by auth.Principal, args A, o
 	if tenant, ok := database.CurrentTenant(ctx); ok && tenant != by.TenantID {
 		return errors.New("jobs: principal tenant differs from the transaction's tenant")
 	}
+	h, ok := q.handlers[args.Kind()]
+	if !ok {
+		// Every binary registers every handler (module.WorkerModule), so an
+		// unknown kind is a missing registration, not a job for later.
+		return fmt.Errorf("jobs: no handler registered for %q", args.Kind())
+	}
 	payload, err := json.Marshal(args)
 	if err != nil {
 		return fmt.Errorf("jobs: encode %s: %w", args.Kind(), err)
 	}
 	m := Message{
-		ID: uuid.New(), Kind: args.Kind(), Queue: opts.Queue, TenantID: by.TenantID, ActorID: by.ActorID,
+		ID: uuid.New(), Kind: args.Kind(), Queue: h.opts.Queue, TenantID: by.TenantID, ActorID: by.ActorID,
 		DedupKey: opts.DedupKey, Payload: payload, RunAt: opts.RunAt, MaxAttempts: opts.MaxAttempts,
 		Traceparent: observability.Traceparent(ctx),
 	}
 	if by.Kind == auth.KindSystem && by.OnBehalfOf != uuid.Nil {
 		m.ActorID = by.OnBehalfOf
-	}
-	if m.Queue == "" {
-		m.Queue = "default"
 	}
 	if m.RunAt.IsZero() {
 		m.RunAt = q.now()
@@ -234,8 +296,7 @@ func (q *Queue) runOnce(ctx context.Context, h handler, m Message, done Complete
 type Periodic struct {
 	Name  string // stable; part of every tick's dedup key
 	Every time.Duration
-	Queue string
-	Args  func(window time.Time) Args // the job to enqueue for this window
+	Args  func(window time.Time) Args // the job to enqueue for this window; its handler sets the queue
 }
 
 // Registry is what a WorkerModule contributes.

@@ -320,12 +320,12 @@ func Run(t *testing.T, f Factory) {
 		t.Parallel()
 		var rec recorder
 		env := f(t, func(q *jobs.Queue, billing *database.TxManager) {
-			jobs.HandleKind(q, "jobstest.external", jobs.HandlerOptions{Tx: billing, External: true}, func(ctx context.Context, _ auth.Principal, job jobs.Job[Job]) error {
+			jobs.HandleKind(q, "jobstest.external", jobs.HandlerOptions{Tx: billing, External: true, Queue: "external"}, func(ctx context.Context, _ auth.Principal, job jobs.Job[Job]) error {
 				rec.add(see(ctx, billing, job))
 				return nil
 			})
 		})
-		enqueue(t, env, uuid.New(), Job{K: "external"}, jobs.EnqueueOptions{Queue: "external"}, true)
+		enqueue(t, env, uuid.New(), Job{K: "external"}, jobs.EnqueueOptions{}, true)
 		testkit.Eventually(t, timeout, func() (bool, error) { return len(rec.all()) == 1, nil })
 		if r := rec.all()[0]; r.inTx {
 			t.Fatal("an external handler ran inside a transaction (J3)")
@@ -365,6 +365,26 @@ func Run(t *testing.T, f Factory) {
 		}
 	})
 
+	t.Run("a job runs only on a worker that consumes its queue", func(t *testing.T) {
+		t.Parallel()
+		var reports, marker atomic.Bool
+		env := f(t, func(q *jobs.Queue, billing *database.TxManager) {
+			// Factories consume "default" and "external" only, as a worker
+			// deployment without WORKER_QUEUES "reports" would.
+			jobs.HandleKind(q, "jobstest.report", jobs.HandlerOptions{Tx: billing, Queue: "reports"}, func(context.Context, auth.Principal, jobs.Job[Job]) error {
+				reports.Store(true)
+				return nil
+			})
+			markerHandler(q, billing, &marker)
+		})
+		tenant := uuid.New()
+		enqueue(t, env, tenant, Job{K: "report"}, jobs.EnqueueOptions{}, true)
+		settle(t, env, &marker, tenant)
+		if reports.Load() {
+			t.Fatal("a reports job ran on a worker that does not consume the reports queue")
+		}
+	})
+
 	t.Run("enqueue refuses work outside a transaction or for another tenant", func(t *testing.T) {
 		t.Parallel()
 		env := f(t, func(q *jobs.Queue, billing *database.TxManager) {
@@ -380,6 +400,12 @@ func Run(t *testing.T, f Factory) {
 		})
 		if err == nil || !strings.Contains(err.Error(), "tenant") {
 			t.Fatalf("another tenant's principal: %v (J9)", err)
+		}
+		err = env.Billing.WithinTx(context.Background(), database.Tenant(by.TenantID), func(ctx context.Context) error {
+			return jobs.Enqueue(ctx, env.Queue, by, Job{K: "never_registered"}, jobs.EnqueueOptions{})
+		})
+		if err == nil || !strings.Contains(err.Error(), "no handler registered") {
+			t.Fatalf("a kind with no handler: %v", err)
 		}
 	})
 }

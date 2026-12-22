@@ -1,6 +1,7 @@
 package events
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -54,6 +55,7 @@ type Subscription struct {
 	Tx          *database.TxManager // the subscribing domain's manager (§3.1)
 	Permissions []string
 	From        string // where a new subscriber starts: "now" (default) or "earliest"
+	Queue       string // the delivery jobs' queue; default "events"
 	Handle      func(ctx context.Context, p auth.Principal, e Envelope) error
 }
 
@@ -77,7 +79,7 @@ func (b *Bus) Subscribe(s Subscription) {
 	b.names[s.Name] = true
 	b.subs = append(b.subs, s)
 	jobs.HandleKind(b.queue, Delivery{Subscriber: s.Name}.Kind(),
-		jobs.HandlerOptions{Tx: s.Tx, Permissions: s.Permissions},
+		jobs.HandlerOptions{Tx: s.Tx, Permissions: s.Permissions, Queue: cmp.Or(s.Queue, "events")},
 		func(ctx context.Context, p auth.Principal, job jobs.Job[Delivery]) error {
 			return s.Handle(ctx, p, job.Args.Event)
 		})
