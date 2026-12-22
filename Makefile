@@ -24,7 +24,14 @@ test:
 test-integration:   ## Postgres from TEST_POSTGRES_URL, or a container testkit starts
 	set -e; for m in $(MODULES); do (cd $$m && TEST_POSTGRES_URL='$(TEST_POSTGRES_URL)' go test -race -shuffle=on -count=1 -tags=integration ./...); done
 
-test-mutation:   ## slow; nightly (T16). Use a Postgres server of its own: mutated testkit code can break other runs on a shared one.
-	TEST_POSTGRES_URL='$(TEST_POSTGRES_URL)' mewt run
+# Each package is mutated with only its own tests: a full suite per mutant
+# would not finish overnight.
+MUTATION_PACKAGES := apperr timeutil paging fanout auth httpclient observability httpx cache ratelimit \
+	pubsub instances idempotency migrate housekeeping events jobs app database archtest internal
+
+test-mutation:   ## slow; nightly (T16). Use a Postgres server of its own: mutated code can break other runs on a shared one.
+	set -e; for p in $(MUTATION_PACKAGES); do \
+		TEST_POSTGRES_URL='$(TEST_POSTGRES_URL)' mewt run $$p --test.cmd "go test -count=1 -failfast -tags=integration ./$$p/..." --test.timeout 300; \
+	done
 	mewt status --format json > mutation-status.json
 	go run ./cmd/trellis check-mutation-floor -status mutation-status.json -update .mutation-floor

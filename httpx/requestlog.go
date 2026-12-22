@@ -4,7 +4,8 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
-	"time"
+
+	"github.com/omoleen/trellis/timeutil"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -36,7 +37,8 @@ func RequestID(trusted func(*http.Request) bool) func(http.Handler) http.Handler
 func AccessLog(logger *slog.Logger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			start := time.Now()
+			clock := timeutil.System{}
+			start := clock.Now()
 			rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 			next.ServeHTTP(rec, r)
 			route := chi.RouteContext(r.Context()).RoutePattern() // "/v1/invoices/{id}", never the raw path
@@ -49,7 +51,7 @@ func AccessLog(logger *slog.Logger) func(http.Handler) http.Handler {
 				slog.String("route", route),
 				slog.Int("status", rec.status),
 				slog.Int64("bytes", rec.bytes),
-				slog.Duration("duration", time.Since(start)),
+				slog.Duration("duration", clock.Now().Sub(start)),
 			)
 		})
 	}

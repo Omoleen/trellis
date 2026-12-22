@@ -10,7 +10,6 @@ import (
 	"log/slog"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	_ "github.com/jackc/pgx/v5/stdlib" // database/sql driver for cmd/migrate
@@ -79,8 +78,8 @@ func NewInfra(ctx context.Context, cfg config.Config) (*Infra, error) {
 		return nil, err
 	}
 	i.Platform = database.NewTxManager(i.DB, nil, "platform_rw", false)
-	i.Queue = jobs.New(i.Logger, time.Now)
-	i.Events = events.NewBus(i.Queue, time.Now, cfg.ServiceName)
+	i.Queue = jobs.New(i.Logger, timeutil.System{}.Now)
+	i.Events = events.NewBus(i.Queue, timeutil.System{}.Now, cfg.ServiceName)
 	i.Idempotency = idempotency.New(i.Platform, 0)
 	i.Instances = instances.New(i.Platform, instances.Options{ID: instance + "/" + cfg.Role, Role: cfg.Role, Version: cfg.Version}, i.Logger)
 	switch cfg.PubSubBackend {

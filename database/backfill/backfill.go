@@ -14,6 +14,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/omoleen/trellis/timeutil"
+
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/pressly/goose/v3"
 )
@@ -31,6 +33,9 @@ type Spec struct {
 	LockTimeout      time.Duration // default 2s
 	StatementTimeout time.Duration // default 30s
 }
+
+// clock measures the inline budget.
+var clock timeutil.Clock = timeutil.System{}
 
 // InlineBudget bounds how long cmd/migrate drives a backfill before leaving
 // it to the backfill Job. Default 60s; set from config.
@@ -140,13 +145,13 @@ func Drive(ctx context.Context, db *sql.DB, name, holder string, budget time.Dur
 
 	var deadline time.Time
 	if budget > 0 {
-		deadline = time.Now().Add(budget)
+		deadline = clock.Now().Add(budget)
 	}
 	for {
 		if err := ctx.Err(); err != nil {
 			return false, err
 		}
-		if !deadline.IsZero() && time.Now().After(deadline) {
+		if !deadline.IsZero() && clock.Now().After(deadline) {
 			return false, nil // the backfill Job continues it
 		}
 		finished, held, err := batch(ctx, db, name, holder, spec, lease)

@@ -6,11 +6,16 @@ db = "mewt.sqlite"
 level = "warn"
 
 [targets]
-include = ["apperr", "auth", "database", "httpx", "migrate", "observability", "testkit"]
-ignore = ["_test.go", "testdata"]
+include = ["apperr", "app", "auth", "cache", "database", "events", "fanout", "housekeeping", "httpclient", "httpx", "idempotency", "instances", "jobs", "migrate", "observability", "paging", "pubsub", "ratelimit", "timeutil", "archtest", "internal"]
+# Test helpers are not mutated: a mutated testkit breaks every test sharing its
+# Postgres server, so its results say nothing about the helpers themselves.
+ignore = ["_test.go", "testdata", "jobstest", "pubsubtest", "testkit"]
 
 [test]
 # mewt 4.0 did not apply [[per_target]] test commands (verified: every target
 # ran the default), so the default runs the integration tier for everything.
 cmd = "go test -count=1 -failfast -tags=integration ./..."
 timeout = 120
+
+[run]
+mutations = ["ER", "CR", "IF", "IT", "NR", "DR"]

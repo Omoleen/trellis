@@ -29,6 +29,8 @@ linters:
           msg: use log/slog through observability (O1)
         - pattern: ^time\.Sleep$
           msg: tests wait with testkit.Eventually (T3)
+        - pattern: ^time\.Now$
+          msg: take a timeutil.Clock, so tests can set the time
   exclusions:
     rules:
       # The CLI prints its findings.
@@ -39,10 +41,19 @@ linters:
       - path: ^testkit/
         linters: [gosec]
         text: G304
-      # testkit is where waiting is implemented.
-      - path: ^testkit/
+      # testkit and the jobs conformance suite are test infrastructure: they
+      # wait and measure in wall-clock time.
+      - path: ^(testkit|jobs/jobstest)/
         linters: [forbidigo]
-        text: time\.Sleep
+        text: time\.(Sleep|Now)
+      # timeutil.System is the one wall clock.
+      - path: ^timeutil/
+        linters: [forbidigo]
+        text: time\.Now
+      # Tests may read the wall clock; production code takes a Clock.
+      - path: _test\.go$
+        linters: [forbidigo]
+        text: time\.Now
       # A TestMain fails the binary with log.Fatal before any test runs.
       - path: _test\.go$
         linters: [forbidigo]

@@ -9,6 +9,7 @@ require (
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/omoleen/trellis v0.0.0
 	go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.73.0
+	gopkg.in/yaml.v3 v3.0.1
 )
 
 require (
@@ -145,7 +146,6 @@ require (
 	google.golang.org/grpc v1.85.0 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
 	gopkg.in/natefinch/lumberjack.v2 v2.2.1 // indirect
-	gopkg.in/yaml.v3 v3.0.1 // indirect
 )
 
 // The platform in this repository. Ignored by anything that depends on this module.

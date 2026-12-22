@@ -1,0 +1,22 @@
+# Settings that are not secrets (.env.example lists them all). DATABASE_URL,
+# MIGRATOR_DATABASE_URL come from the shop-secrets Secret.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: shop-config
+data:
+  APP_ENV: production
+  SERVICE_NAME: shop
+  HTTP_ADDR: ":8080"
+  OIDC_ISSUER: https://login.example.com/
+  API_AUDIENCE: https://api.example.com
+  QUEUE_BACKEND: postgres
+  PUBSUB_BACKEND: postgres
+  CACHE_BACKEND: memory
+  WORKER_QUEUES: default:10,events:8,external:4
+  LOG_FORMAT: json
+  OTEL_EXPORT: "true"
+  TRACE_SAMPLE_RATIO: "0.1"
+  SHUTDOWN_INTAKE: 20s
+  SHUTDOWN_PROCESSING: 30s
+  SHUTDOWN_CLOSE: 5s

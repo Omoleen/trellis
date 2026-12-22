@@ -1,0 +1,48 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: [[.Name]]-worker
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app.kubernetes.io/name: [[.Name]]-worker }
+  strategy:
+    rollingUpdate: { maxUnavailable: 0, maxSurge: 1 }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: [[.Name]]-worker }
+    spec:
+      # >= preStop (5s) + SHUTDOWN_INTAKE + SHUTDOWN_PROCESSING + SHUTDOWN_CLOSE
+      # + margin; shorter and the kubelet kills the process mid-drain. A test
+      # (internal/config) checks it against the ConfigMap.
+      terminationGracePeriodSeconds: 70
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: worker
+          image: [[.Name]]
+          command: ["/usr/local/bin/worker"]
+          envFrom:
+            - configMapRef: { name: [[.Name]]-config }
+            - secretRef: { name: [[.Name]]-secrets }
+          env:
+            - name: INSTANCE_ID
+              valueFrom: { fieldRef: { fieldPath: metadata.name } }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          resources:
+            requests: { cpu: 250m, memory: 256Mi }
+            limits: { memory: 512Mi }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: [[.Name]]-worker
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: [[.Name]]-worker }

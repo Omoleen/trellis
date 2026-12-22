@@ -1,0 +1,98 @@
+# Every push and pull request (BASE §11.8). Third-party actions are pinned by
+# commit SHA; each job's token has only the permissions it needs.
+name: ci
+
+on:
+  push: { branches: [main] }
+  pull_request:
+
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GOLANGCI_LINT_VERSION: v2.16.0
+  SQLC_VERSION: v1.31.1
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version-file: go.mod }
+      - name: golangci-lint
+        run: go install "github.com/golangci/golangci-lint/v2/cmd/golangci-lint@${GOLANGCI_LINT_VERSION}"
+      - run: make lint
+      - name: generated code is current
+        working-directory: examples/shop
+        run: go tool sqlc diff
+      - run: go mod verify
+      - name: govulncheck
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@latest
+          govulncheck ./...
+          (cd rpcx && govulncheck ./...)
+          (cd examples/shop && govulncheck ./...)
+
+  secrets:
+    runs-on: ubuntu-latest
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0 }
+      - uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
+        env: { GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }
+
+  unit:
+    runs-on: ubuntu-latest
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version-file: go.mod }
+      - run: make test
+
+  integration:
+    runs-on: ubuntu-latest
+    permissions: { contents: read }
+    services:
+      postgres:
+        image: postgres:17
+        env: { POSTGRES_USER: app_owner, POSTGRES_PASSWORD: test, POSTGRES_DB: postgres }
+        options: >-
+          --health-cmd "pg_isready -U app_owner" --health-interval 2s --health-retries 30
+        ports: ["5432:5432"]
+    env:
+      TEST_POSTGRES_URL: postgres://app_owner:test@localhost:5432/postgres?sslmode=disable
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version-file: go.mod }
+      - name: integration (every module; the generator test builds an app)
+        run: make test-integration 2>&1 | tee integration.log
+      - name: all domains strict (D12, report only)
+        continue-on-error: true
+        working-directory: examples/shop
+        run: DB_STRICT_DOMAINS=billing,orders go test -tags=integration ./...
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: integration-log, path: integration.log }
+
+  image:
+    runs-on: ubuntu-latest
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: build the example's image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: examples/shop/Dockerfile
+          build-args: APP_DIR=examples/shop
+          push: false

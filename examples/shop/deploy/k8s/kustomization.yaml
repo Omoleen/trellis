@@ -1,0 +1,17 @@
+# The shop on Kubernetes (BASE §10.6). Environment overlays set the image
+# tag, replicas and the ConfigMap's values; the Secret comes from the
+# secret manager (External Secrets or similar), never from this repository.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+labels:
+  - pairs: { app.kubernetes.io/part-of: shop }
+    includeSelectors: false
+resources:
+  - config.yaml
+  - migrate-job.yaml
+  - api.yaml
+  - worker.yaml
+images:
+  - name: shop
+    newName: ghcr.io/omoleen/shop
+    newTag: dev

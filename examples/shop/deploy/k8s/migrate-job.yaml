@@ -1,0 +1,36 @@
+# Runs before every rollout (Argo CD PreSync; with Helm, a pre-upgrade hook).
+# A failed Job stops the rollout. Backfills continue in the post-deploy
+# Job (migrate backfill), not shown.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: shop-migrate
+  annotations:
+    argocd.argoproj.io/hook: PreSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 900
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: shop-migrate }
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: migrate
+          image: shop
+          command: ["/usr/local/bin/migrate", "up"]
+          envFrom:
+            - configMapRef: { name: shop-config }
+            - secretRef: { name: shop-secrets }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits: { memory: 256Mi }
