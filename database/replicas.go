@@ -114,6 +114,9 @@ func primaryOnly(ctx context.Context) bool {
 
 var errReplicaBehind = errors.New("database: replica has not replayed the caller's last write")
 
+// errReplicaDown: a replica failed between health checks; the read retries on the primary.
+var errReplicaDown = errors.New("database: read replica unavailable")
+
 // checkReplayed fails with errReplicaBehind when the replica is behind the
 // caller's consistency token (or the token is unusable).
 func checkReplayed(ctx context.Context, tx pgx.Tx) error {

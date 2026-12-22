@@ -24,7 +24,7 @@ func TestMain(m *testing.M) {
 	var err error
 	pg, err = testkit.StartPostgres(ctx, testkit.PostgresOptions{
 		Image:       "postgres:17",
-		TemplateKey: "database-tests-v1",
+		TemplateKey: "database-tests-v2",
 		Migrate: func(ctx context.Context, ownerURL string) error {
 			conn, err := pgx.Connect(ctx, ownerURL)
 			if err != nil {

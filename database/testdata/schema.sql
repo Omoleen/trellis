@@ -47,3 +47,17 @@ CREATE POLICY tenant_isolation ON orders.orders
     USING      (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid)
     WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
 GRANT SELECT, INSERT, UPDATE, DELETE ON orders.orders TO orders_rw;
+
+-- A deferred constraint is checked at COMMIT, so a duplicate makes the
+-- commit itself fail (tests of commit failures).
+CREATE TABLE billing.numbers (
+    tenant_id UUID NOT NULL,
+    n         INT  NOT NULL,
+    CONSTRAINT numbers_unique UNIQUE (tenant_id, n) DEFERRABLE INITIALLY DEFERRED
+);
+ALTER TABLE billing.numbers ENABLE ROW LEVEL SECURITY;
+ALTER TABLE billing.numbers FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON billing.numbers
+    USING      (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid)
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
+GRANT SELECT, INSERT ON billing.numbers TO billing_rw;

@@ -5,6 +5,7 @@ package database_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/omoleen/trellis/database"
 )
@@ -42,5 +43,20 @@ func TestPoolSessionSettings(t *testing.T) {
 	// D11: an unqualified name does not resolve.
 	if _, err := pool.Exec(ctx, `SELECT 1 FROM invoices`); err == nil {
 		t.Error("unqualified table name resolved despite an empty search_path")
+	}
+}
+
+func TestPoolLimitsAreSetExplicitly(t *testing.T) {
+	t.Parallel()
+	pool, err := database.NewPool(context.Background(), pg.DB(t).AppURL, "limits", 7, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	c := pool.Config()
+	if c.MaxConns != 7 || c.MinConns != 2 || c.MaxConnLifetime != 30*time.Minute || c.MaxConnLifetimeJitter != 5*time.Minute ||
+		c.MaxConnIdleTime != 5*time.Minute || c.HealthCheckPeriod != 30*time.Second {
+		t.Fatalf("pool limits (C1) = max %d min %d lifetime %s jitter %s idle %s health %s",
+			c.MaxConns, c.MinConns, c.MaxConnLifetime, c.MaxConnLifetimeJitter, c.MaxConnIdleTime, c.HealthCheckPeriod)
 	}
 }

@@ -3,3 +3,21 @@
 apperr/apperr.go:45:CR    remove "if e.Cause == nil" branch  # returns [Kind, nil]; errors.Is/As skip nil entries
 apperr/apperr.go:45:IF    e.Cause == nil -> false            # same as above
 apperr/apperr.go:72:COS   e.Message != "" -> e.Message > ""  # identical for strings
+database/tx.go:within:IF       cur.role == m.role -> false        # equivalent: asRole with the same role sets and resets that role
+database/replicas.go:68:COS    len(h) == 0 -> len(h) <= 0         # identical for a length
+database/replicas.go:93:DR     defer c.mu.Unlock() -> c.mu.Unlock()   # equivalent: nothing between lock and return can panic
+database/replicas.go:111:DR    defer c.mu.Unlock() -> c.mu.Unlock()   # same
+database/replicas.go:145:DR    defer c.mu.Unlock() -> c.mu.Unlock()   # same
+database/tx.go:run:IT          m.replicas != nil -> true          # performance only: records a write position nobody reads
+
+# Not reachable without a real standby or a broken connection. Covered by the
+# fault-injection suite (BASE §11.7a: "Read replica lagging", "Database
+# connection loss"), which runs against a streaming replica and toxiproxy.
+database/replicas.go:checkReplayed     caughtUp / success paths    # needs a streaming replica that has replayed the token
+database/replicas.go:primaryOnly:IT    c == nil -> true            # needs recordWritePosition to fail (primary unreachable after commit)
+database/replicas.go:recordWritePosition:BL                         # same
+database/replicas.go:Run:AOS           ticker interval 2s          # refresh period: a tuning constant, not asserted
+database/tx.go:run:rollback error                                   # needs the connection to break mid-transaction
+database/tx.go:run:set tenant error                                 # same
+database/tx.go:Savepoint:rollback error                             # same
+database/tx.go:asRole:reset role error                              # same: SET LOCAL ROLE fails only on a broken connection

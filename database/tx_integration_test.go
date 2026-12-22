@@ -143,11 +143,12 @@ func TestStrictDomainRefusesSharedTransaction(t *testing.T) {
 	t.Parallel()
 	m := setup(t, true)
 	ctx := context.Background()
-	err := m.orders.WithinTx(ctx, database.Tenant(uuid.New()), func(ctx context.Context) error {
-		return m.billing.WithinTx(ctx, database.Tenant(uuid.New()), func(ctx context.Context) error { return nil })
+	tenant := database.Tenant(uuid.New()) // the same tenant: only strictness can refuse the join
+	err := m.orders.WithinTx(ctx, tenant, func(ctx context.Context) error {
+		return m.billing.WithinTx(ctx, tenant, func(ctx context.Context) error { return nil })
 	})
-	if err == nil {
-		t.Fatal("strict billing joined an orders transaction")
+	if err == nil || !strings.Contains(err.Error(), "strict") {
+		t.Fatalf("got %v, want strict billing to refuse an orders transaction", err)
 	}
 }
 

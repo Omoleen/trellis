@@ -55,7 +55,12 @@ type txState struct {
 
 type txKey struct{}
 
-var ErrNoTx = errors.New("database: no transaction in context")
+var (
+	ErrNoTx = errors.New("database: no transaction in context")
+	// ErrReadOnlyTx is returned when a commit hook is registered on a
+	// read-only transaction, where it would never run.
+	ErrReadOnlyTx = errors.New("database: commit hooks need a read-write transaction")
+)
 
 const (
 	maxRetries    = 3
@@ -108,8 +113,10 @@ func (m *TxManager) within(ctx context.Context, scope Scope, readOnly bool, fn f
 	}
 	for attempt := 1; ; attempt++ {
 		err := m.run(ctx, scope, readOnly, fn)
-		if errors.Is(err, errReplicaBehind) {
-			ctx = Primary(ctx) // the replica has not replayed the caller's last write yet
+		if errors.Is(err, errReplicaBehind) || errors.Is(err, errReplicaDown) {
+			// The replica has not replayed the caller's last write, or failed
+			// since its last health check: this read goes to the primary.
+			ctx = Primary(ctx)
 			attempt--
 			continue
 		}
@@ -137,6 +144,9 @@ func (m *TxManager) run(ctx context.Context, scope Scope, readOnly bool, fn func
 	}
 	tx, err := pool.BeginTx(ctx, opts)
 	if err != nil {
+		if onReplica && ctx.Err() == nil {
+			return fmt.Errorf("%w: %w", errReplicaDown, err)
+		}
 		return fmt.Errorf("begin: %w", err)
 	}
 	defer func() {
@@ -166,11 +176,11 @@ func (m *TxManager) run(ctx context.Context, scope Scope, readOnly bool, fn func
 	if err := fn(txCtx); err != nil {
 		return err
 	}
-	if !readOnly {
-		for _, h := range state.hooks.before {
-			if err := h(txCtx); err != nil {
-				return err
-			}
+	// A read-only transaction has no hooks: context hooks are not attached to
+	// it, and BeforeCommit/AfterCommit refuse to register on it.
+	for _, h := range state.hooks.before {
+		if err := h(txCtx); err != nil {
+			return err
 		}
 	}
 	commitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), commitTimeout)
@@ -178,13 +188,11 @@ func (m *TxManager) run(ctx context.Context, scope Scope, readOnly bool, fn func
 	if err := tx.Commit(commitCtx); err != nil {
 		return fmt.Errorf("commit: %w", err)
 	}
-	if !readOnly {
-		if m.replicas != nil {
-			recordWritePosition(context.WithoutCancel(ctx), m.pool)
-		}
-		for _, h := range state.hooks.after {
-			h(context.WithoutCancel(ctx))
-		}
+	if !readOnly && m.replicas != nil {
+		recordWritePosition(context.WithoutCancel(ctx), m.pool)
+	}
+	for _, h := range state.hooks.after {
+		h(context.WithoutCancel(ctx))
 	}
 	return nil
 }
@@ -299,6 +307,9 @@ func BeforeCommit(ctx context.Context, fn func(ctx context.Context) error) error
 	if !ok {
 		return ErrNoTx
 	}
+	if cur.readOnly {
+		return ErrReadOnlyTx
+	}
 	cur.hooks.before = append(cur.hooks.before, fn)
 	return nil
 }
@@ -308,6 +319,9 @@ func AfterCommit(ctx context.Context, fn func(ctx context.Context)) error {
 	cur, ok := current(ctx)
 	if !ok {
 		return ErrNoTx
+	}
+	if cur.readOnly {
+		return ErrReadOnlyTx
 	}
 	cur.hooks.after = append(cur.hooks.after, fn)
 	return nil
