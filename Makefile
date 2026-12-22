@@ -24,4 +24,6 @@ test-integration:   ## Postgres from TEST_POSTGRES_URL, or a container testkit s
 	set -e; for m in $(MODULES); do (cd $$m && TEST_POSTGRES_URL='$(TEST_POSTGRES_URL)' go test -race -shuffle=on -count=1 -tags=integration ./...); done
 
 test-mutation:   ## slow; nightly (T16). Use a Postgres server of its own: mutated testkit code can break other runs on a shared one.
-	TEST_POSTGRES_URL='$(TEST_POSTGRES_URL)' mewt run apperr auth database httpx migrate observability testkit
+	TEST_POSTGRES_URL='$(TEST_POSTGRES_URL)' mewt run
+	mewt status --format json > mutation-status.json
+	go run ./cmd/trellis check-mutation-floor -status mutation-status.json -update .mutation-floor

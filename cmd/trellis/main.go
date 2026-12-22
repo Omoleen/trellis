@@ -10,7 +10,9 @@ import (
 	"strings"
 
 	"github.com/omoleen/trellis/internal/tools/addmigrations"
+	"github.com/omoleen/trellis/internal/tools/gatecheck"
 	"github.com/omoleen/trellis/internal/tools/migrationcheck"
+	"github.com/omoleen/trellis/internal/tools/mutationfloor"
 	"github.com/omoleen/trellis/internal/tools/querycheck"
 	"github.com/omoleen/trellis/migrations"
 )
@@ -20,6 +22,10 @@ const usage = `usage: trellis <command> [flags] <dir>
   add-migrations <dir>                 copy the core platform migrations into <dir>
   check-migrations <dir>               check the migrations folder (BASE §5.1)
   check-queries [-strict a,b] <root>   check table ownership and cross-domain reads (L5-L8, D12, L11)
+  check-gate [-root .] [-test-results go-test.json] [-changed files.txt] [-no-design reason] <designs>
+                                       check the Service Design Gate's evidence (SERVICES §3)
+  check-mutation-floor [-status mewt-status.json] [-update] <floor-file>
+                                       check mutation kill rates against their floors (T16)
 `
 
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
@@ -33,6 +39,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	strict := fs.String("strict", os.Getenv("DB_STRICT_DOMAINS"), "domains that may not read other domains (check-queries)")
+	root := fs.String("root", ".", "the repository (check-gate)")
+	testResults := fs.String("test-results", "", "go test -json output: traceability tests must have passed (check-gate)")
+	changed := fs.String("changed", "", "a file listing the PR's changed paths, one per line (check-gate)")
+	noDesign := fs.String("no-design", "", "the PR's reason for needing no design (check-gate)")
+	status := fs.String("status", "mutation-status.json", "mewt status --format json output (check-mutation-floor)")
+	update := fs.Bool("update", false, "raise floors to the new rates (check-mutation-floor)")
 	if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 1 {
 		fmt.Fprint(stderr, usage)
 		return 2
@@ -77,6 +89,46 @@ func run(args []string, stdout, stderr io.Writer) int {
 			}
 		}
 		return report(lines(r.Findings), err)
+	case "check-gate":
+		opts := gatecheck.Options{Root: *root, TestResults: *testResults, NoDesign: *noDesign}
+		if *changed != "" {
+			raw, err := os.ReadFile(*changed)
+			if err != nil {
+				fmt.Fprintln(stderr, err)
+				return 2
+			}
+			opts.Changed = strings.Fields(string(raw))
+		}
+		findings, err := gatecheck.Check(dir, opts)
+		return report(lines(findings), err)
+	case "check-mutation-floor":
+		f, err := os.Open(*status)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 2
+		}
+		defer f.Close()
+		rates, err := mutationfloor.Rates(f)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 2
+		}
+		floors, err := mutationfloor.ReadFloors(dir)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 2
+		}
+		findings, next := mutationfloor.Check(rates, floors, 0.005, *update)
+		if *update {
+			if err := mutationfloor.WriteFloors(dir, next); err != nil {
+				fmt.Fprintln(stderr, err)
+				return 2
+			}
+		}
+		for _, r := range rates {
+			fmt.Fprintf(stdout, "%-30s %.3f (%d/%d)\n", r.Package, r.Value, r.Caught, r.Tested)
+		}
+		return report(findings, nil)
 	}
 	fmt.Fprint(stderr, usage)
 	return 2
