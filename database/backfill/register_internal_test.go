@@ -40,3 +40,15 @@ func TestRegisterAppliesDefaults(t *testing.T) {
 		t.Fatalf("defaults = %+v", s)
 	}
 }
+
+// A statement that skips locked rows could end the backfill with rows a
+// writer held still unfilled (TestABackfillDoesNotFinishPastRowsAWriterHolds).
+func TestRegisterRefusesSkipLocked(t *testing.T) {
+	for i, stmt := range []string{
+		"UPDATE x SET a = 1 WHERE id IN (SELECT id FROM x LIMIT $1 FOR UPDATE SKIP LOCKED)",
+		"update x set a = 1 where id in (select id from x limit $1 for update skip\n locked)",
+	} {
+		mustPanic(t, func() { register("/m/0910"+string(rune('0'+i))+"_data_skip.go", Spec{Statement: stmt}) })
+	}
+	register("/m/09109_data_waits.go", Spec{Statement: "UPDATE x SET a = 1 WHERE id IN (SELECT id FROM x LIMIT $1 FOR UPDATE)"})
+}

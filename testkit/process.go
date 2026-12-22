@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -53,26 +54,53 @@ func StartTestProcess(t testing.TB, test string, env ...string) *Process {
 // WaitFor waits until the child prints a line containing s.
 func (p *Process) WaitFor(t testing.TB, s string, timeout time.Duration) {
 	t.Helper()
+	p.WaitForLine(t, s, timeout)
+}
+
+// WaitForLine waits until the child prints a line containing s, and
+// returns that line.
+func (p *Process) WaitForLine(t testing.TB, s string, timeout time.Duration) string {
+	t.Helper()
 	deadline := time.After(timeout)
 	for {
 		select {
 		case l, ok := <-p.lines:
 			if !ok {
 				t.Fatalf("the child exited before printing %q", s)
+				return ""
 			}
 			if strings.Contains(l, s) {
-				return
+				return l
 			}
 		case <-deadline:
 			t.Fatalf("the child did not print %q within %s", s, timeout)
+			return ""
 		}
+	}
+}
+
+// Terminate sends SIGTERM, as Kubernetes does on a rollout, and waits for
+// the child to exit; it returns the child's exit error (nil for 0).
+func (p *Process) Terminate(t testing.TB, timeout time.Duration) error {
+	t.Helper()
+	if err := p.cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	exited := make(chan error, 1)
+	go func() { exited <- p.cmd.Wait() }()
+	select {
+	case err := <-exited:
+		return err
+	case <-time.After(timeout):
+		t.Fatalf("the child did not exit within %s of SIGTERM", timeout)
+		return nil
 	}
 }
 
 // Kill ends the child with SIGKILL: no deferred function, no shutdown hook,
 // no clean close of its connections runs.
 func (p *Process) Kill() {
-	if p.cmd.Process != nil {
+	if p.cmd.Process != nil && p.cmd.ProcessState == nil {
 		_ = p.cmd.Process.Kill()
 		_ = p.cmd.Wait()
 	}

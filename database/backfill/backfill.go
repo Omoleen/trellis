@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -23,9 +24,12 @@ import (
 // Spec describes one data migration. Exactly one of Statement or Batch is set.
 type Spec struct {
 	// Statement is run with $1 = BatchSize until it affects no rows. It must be
-	// idempotent and touch at most $1 rows per run.
+	// idempotent and touch at most $1 rows per run. It locks with plain
+	// FOR UPDATE, never SKIP LOCKED: a run that changes nothing ends the
+	// backfill, so a row skipped because a writer held it would stay unfilled.
 	Statement string
-	// Batch processes up to limit rows in tx and returns how many it changed.
+	// Batch processes up to limit rows in tx and returns how many it changed;
+	// 0 ends the backfill, so it must wait for locked rows, not skip them.
 	Batch func(ctx context.Context, tx *sql.Tx, limit int) (int64, error)
 
 	BatchSize        int           // default 1000
@@ -33,6 +37,8 @@ type Spec struct {
 	LockTimeout      time.Duration // default 2s
 	StatementTimeout time.Duration // default 30s
 }
+
+var skipLocked = regexp.MustCompile(`(?i)\bSKIP\s+LOCKED\b`)
 
 // clock measures the inline budget.
 var clock timeutil.Clock = timeutil.System{}
@@ -62,6 +68,13 @@ func register(file string, spec Spec) {
 	name := strings.TrimSuffix(filepath.Base(file), ".go")
 	if (spec.Statement == "") == (spec.Batch == nil) {
 		panic("backfill.Register " + name + ": set exactly one of Statement or Batch")
+	}
+	if skipLocked.MatchString(spec.Statement) {
+		// A batch that changes no row marks the backfill done. Rows an app
+		// writer holds would be skipped, not waited for, and stay unfilled
+		// for good. Lock with plain FOR UPDATE: one lease holder runs a
+		// backfill, and lock_timeout bounds the wait (the batch retries).
+		panic("backfill.Register " + name + ": the statement must not use SKIP LOCKED: skipped rows would never be filled")
 	}
 	if spec.BatchSize <= 0 {
 		spec.BatchSize = 1000

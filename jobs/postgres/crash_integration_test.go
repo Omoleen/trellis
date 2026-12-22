@@ -140,3 +140,94 @@ func pool(t *testing.T, url string) *pgxpool.Pool {
 	t.Cleanup(p.Close)
 	return p
 }
+
+type sendJob struct {
+	To string `json:"to"`
+}
+
+func (sendJob) Kind() string { return "crashtest.send" }
+
+// sendWorld is a worker with one External handler; send is the provider
+// call, given the idempotency key the platform passes (the job's ID).
+func sendWorld(t *testing.T, url string, consume bool, send func(key string)) (*jobs.Queue, *database.TxManager) {
+	t.Helper()
+	pool, err := database.NewPool(context.Background(), url, "crash-test", 4, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	billing := database.NewTxManager(pool, nil, "billing_rw", false)
+	q := jobs.New(slog.New(slog.DiscardHandler), time.Now)
+	jobs.Handle(q, jobs.HandlerOptions{Tx: billing, External: true, Queue: "external", Timeout: 2 * time.Second},
+		func(_ context.Context, _ auth.Principal, job jobs.Job[sendJob]) error {
+			send(job.ID.String())
+			return nil
+		})
+	d, err := postgres.New(pool, q, []jobs.QueueConfig{{Name: "external", MaxWorkers: 1}}, consume)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q.Attach(d)
+	if consume {
+		done := make(chan error, 1)
+		go func() { done <- d.Run(nil, q.Deliver) }()
+		t.Cleanup(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			_ = d.Stop(ctx)
+			<-done
+		})
+	}
+	return q, billing
+}
+
+// The child: the provider accepts the call, then the process dies before
+// the job is marked complete.
+func TestCrashChildSender(t *testing.T) {
+	if !testkit.IsTestProcess() {
+		t.Skip("run by TestACrashAfterAnExternalCallRetriesWithTheSameKey")
+	}
+	sendWorld(t, os.Getenv("CRASH_DB"), true, func(key string) {
+		fmt.Println("SENT " + key)
+		select {} // killed here, before completion
+	})
+	select {}
+}
+
+// §11.7a, crash between external effect and completion (J3): the effect
+// happened, the completion did not. The job runs again and calls the
+// provider with the same idempotency key, so the provider can drop it.
+func TestACrashAfterAnExternalCallRetriesWithTheSameKey(t *testing.T) {
+	t.Parallel()
+	db := pg.DB(t)
+	tenant := uuid.New()
+	q, billing := sendWorld(t, db.AppURL, false, nil)
+	by := auth.Principal{ActorID: uuid.New(), TenantID: tenant, Kind: auth.KindUser}
+	if err := billing.WithinTx(context.Background(), database.Tenant(tenant), func(ctx context.Context) error {
+		return jobs.Enqueue(ctx, q, by, sendJob{To: "a@example.com"}, jobs.EnqueueOptions{})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	child := testkit.StartTestProcess(t, "TestCrashChildSender", "CRASH_DB="+db.AppURL)
+	first := child.WaitForLine(t, "SENT ", 30*time.Second)
+	child.Kill()
+
+	var mu sync.Mutex
+	var keys []string
+	sendWorld(t, db.AppURL, true, func(key string) {
+		mu.Lock()
+		keys = append(keys, key)
+		mu.Unlock()
+	})
+	owner := pool(t, db.OwnerURL)
+	testkit.Eventually(t, 3*time.Minute, func() (bool, error) {
+		var n int
+		err := owner.QueryRow(context.Background(), `SELECT count(*) FROM river.river_job WHERE kind = 'crashtest.send' AND state = 'completed'`).Scan(&n)
+		return n == 1, err
+	})
+	mu.Lock()
+	defer mu.Unlock()
+	if len(keys) != 1 || "SENT "+keys[0] != first {
+		t.Fatalf("retried with keys %v after the crash sent %q: the provider cannot tell it is the same call", keys, first)
+	}
+}

@@ -11,6 +11,6 @@ func init() {
 				SELECT tenant_id, id FROM billing.invoices
 				WHERE currency IS NULL
 				LIMIT $1
-				FOR UPDATE SKIP LOCKED)`,
+				FOR UPDATE)`,
 	})
 }

@@ -16,7 +16,7 @@ func init() {
 			UPDATE public.notes SET upper = upper(body)
 			WHERE id IN (
 				SELECT id FROM public.notes WHERE upper IS NULL
-				LIMIT $1 FOR UPDATE SKIP LOCKED)`,
+				LIMIT $1 FOR UPDATE)`,
 		BatchSize: 10,
 		Pause:     time.Millisecond,
 	})

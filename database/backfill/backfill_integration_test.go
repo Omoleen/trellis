@@ -211,7 +211,7 @@ func TestScriptedBackfill(t *testing.T) {
 
 func mark(ctx context.Context, tx *sql.Tx, limit int) (int64, error) {
 	res, err := tx.ExecContext(ctx, `UPDATE public.items SET done = true
-		WHERE id IN (SELECT id FROM public.items WHERE NOT done LIMIT $1 FOR UPDATE SKIP LOCKED)`, limit)
+		WHERE id IN (SELECT id FROM public.items WHERE NOT done LIMIT $1 FOR UPDATE)`, limit)
 	if err != nil {
 		return 0, err
 	}
