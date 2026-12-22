@@ -6,11 +6,11 @@ db = "mewt.sqlite"
 level = "warn"
 
 [targets]
-include = ["apperr", "database", "testkit"]
+include = ["apperr", "database", "migrate", "testkit"]
 ignore = ["_test.go", "testdata"]
 
 [test]
 # mewt 4.0 did not apply [[per_target]] test commands (verified: every target
 # ran the default), so the default runs the integration tier for everything.
-cmd = "go test -count=1 -failfast -tags=integration ./apperr ./database ./testkit"
+cmd = "go test -count=1 -failfast -tags=integration ./..."
 timeout = 120

@@ -9,7 +9,7 @@ its `RULES.md`.
 
 ## Status
 
-Phase 1, first slice: `apperr`, `database`, `testkit`.
+Phase 1. Done: `apperr`, `database`, `testkit`, `database/backfill`, `migrate`.
 
 ## Tests
 
