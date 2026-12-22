@@ -2,6 +2,8 @@ module github.com/omoleen/trellis/rpcx
 
 go 1.26.0
 
+toolchain go1.27.5
+
 require (
 	connectrpc.com/connect/v2 v2.2.0
 	github.com/go-chi/chi/v5 v5.5.0

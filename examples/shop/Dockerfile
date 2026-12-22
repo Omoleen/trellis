@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 # One image serves every binary; the container's command picks api, worker,
 # migrate or seed (BASE §10.5). Pin both base images by digest for production.
-FROM golang:1.26 AS build
+FROM golang:1.27.5 AS build
 # The app's directory inside the build context: "." for an app's own
 # repository; examples/shop when built from the platform's (its go.mod
 # replaces the platform with ../..).

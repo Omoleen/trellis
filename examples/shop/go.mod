@@ -2,6 +2,8 @@ module github.com/omoleen/trellis/examples/shop
 
 go 1.26.0
 
+toolchain go1.27.5
+
 require (
 	github.com/caarlos0/env/v11 v11.4.2
 	github.com/go-chi/chi/v5 v5.5.0
