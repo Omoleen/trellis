@@ -1,0 +1,51 @@
+# One sqlc package per feature (L6), each from its own queries.sql. The
+# schema is the domains' migrations (the platform's tables are not queried).
+version: "2"
+overrides:
+  go:
+    overrides:
+      - db_type: "uuid"
+        go_type: "github.com/google/uuid.UUID"
+      - db_type: "uuid"
+        nullable: true
+        go_type: "github.com/google/uuid.NullUUID"
+      - db_type: "pg_catalog.timestamptz"
+        go_type: "time.Time"
+      - db_type: "timestamptz"
+        go_type: "time.Time"
+      - db_type: "timestamptz"
+        nullable: true
+        go_type:
+          type: "time.Time"
+          pointer: true
+sql:
+  - &feature
+    engine: postgresql
+    schema: &schema
+      - migrations/00004_schema_create_billing.sql
+      - migrations/00005_schema_create_orders.sql
+      - migrations/00006_schema_add_invoice_currency.sql
+      - migrations/00008_schema_invoice_currency_not_null.sql
+    queries: internal/domains/billing/features/invoices/queries.sql
+    gen:
+      go:
+        package: invoicesdb
+        out: internal/domains/billing/features/invoices/db
+        sql_package: pgx/v5
+        omit_unused_structs: true
+  - <<: *feature
+    queries: internal/domains/billing/features/overview/queries.sql
+    gen:
+      go:
+        package: overviewdb
+        out: internal/domains/billing/features/overview/db
+        sql_package: pgx/v5
+        omit_unused_structs: true
+  - <<: *feature
+    queries: internal/domains/orders/features/orders/queries.sql
+    gen:
+      go:
+        package: ordersdb
+        out: internal/domains/orders/features/orders/db
+        sql_package: pgx/v5
+        omit_unused_structs: true

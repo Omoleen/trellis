@@ -36,9 +36,11 @@ type Broker struct {
 	once   sync.Once
 }
 
-// New starts the replica's listener. Ready() is closed once it listens.
-func New(pool *pgxpool.Pool, logger *slog.Logger) *Broker {
-	ctx, cancel := context.WithCancel(context.Background())
+// New starts the replica's listener. Ready() is closed once it listens. The
+// listener keeps ctx's values (trace, logger fields) but runs until Close,
+// not until ctx ends.
+func New(ctx context.Context, pool *pgxpool.Pool, logger *slog.Logger) *Broker {
+	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	b := &Broker{pool: pool, hub: pubsub.NewHub(64), logger: logger, cancel: cancel,
 		done: make(chan struct{}), ready: make(chan struct{})}
 	go b.listen(ctx)

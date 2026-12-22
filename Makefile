@@ -1,7 +1,7 @@
 .PHONY: check fmt vet lint test test-integration test-mutation
 
 # The core and each optional module (own go.mod).
-MODULES := . rpcx
+MODULES := . rpcx examples/shop
 
 TEST_POSTGRES_URL ?= postgres://app_owner:test@localhost:55433/postgres?sslmode=disable
 

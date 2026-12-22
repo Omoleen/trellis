@@ -68,7 +68,7 @@ func (w *world) pool(t *testing.T) *pgxpool.Pool {
 
 func broker(t *testing.T, p *pgxpool.Pool) *postgres.Broker {
 	t.Helper()
-	b := postgres.New(p, slog.New(slog.DiscardHandler))
+	b := postgres.New(t.Context(), p, slog.New(slog.DiscardHandler))
 	t.Cleanup(func() { _ = b.Close() })
 	select {
 	case <-b.Ready():

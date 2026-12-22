@@ -1,0 +1,3 @@
+# Every table in the billing schema has exactly one owning feature (L5, L8).
+invoices: [billing.invoices, billing.invoice_lines]
+overview: []   # read feature: owns nothing, writes nothing

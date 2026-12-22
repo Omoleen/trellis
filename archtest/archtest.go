@@ -122,14 +122,15 @@ type pkg struct {
 }
 
 func classify(mod, path string) pkg {
+	inApp := path == mod || strings.HasPrefix(path, mod+"/")
 	switch {
-	case strings.HasPrefix(path, "github.com/omoleen/trellis"):
+	case !inApp && strings.HasPrefix(path, "github.com/omoleen/trellis"):
 		last := path[strings.LastIndex(path, "/")+1:]
 		if last == "testkit" || strings.HasSuffix(last, "test") {
 			return pkg{kind: trellisTest}
 		}
 		return pkg{kind: trellis}
-	case path != mod && !strings.HasPrefix(path, mod+"/"):
+	case !inApp:
 		return pkg{kind: external}
 	}
 	rel := strings.TrimPrefix(strings.TrimPrefix(path, mod), "/")
@@ -203,8 +204,8 @@ func check(from, to pkg, path string) string {
 		}
 	case protocol:
 		switch {
-		case otherDomain:
-			return "a protocol package serves its own domain only"
+		case otherDomain && to.kind != domainRoot:
+			return "a protocol package serves its own domain; of other domains it may use only their root (event payloads)"
 		case sameDomain && to.kind != transportPkg && to.kind != domainRoot && to.kind != feature:
 			return "a protocol package imports transport, the domain root and features only"
 		case to.kind == appLevel || to.kind == migrations:

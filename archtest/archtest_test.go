@@ -32,7 +32,7 @@ func TestEveryRuleIsCaught(t *testing.T) {
 		b + "/features/invoices#3":      b + "/features/overview/db",
 		b + "/features/invoices/db":     b + "/features/money",
 		b + "/transport":                b + "/clients",
-		b + "/transport/httpapi":        o,
+		b + "/transport/httpapi":        o + "/features/orders",
 		b + "/transport/rpcapi":         b + "/features/invoices/db",
 		b + "/clients":                  o + "/transport",
 		b + "/module":                   o + "/features/orders",

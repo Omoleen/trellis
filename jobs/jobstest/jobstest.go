@@ -150,6 +150,9 @@ func writeEffect(ctx context.Context, billing *database.TxManager, key string) e
 
 // settle waits long enough for a wrong extra delivery to show up: until a
 // later marker job, enqueued after the jobs under test, has run.
+// settle enqueues a marker job and waits for it: time for anything enqueued
+// earlier to have run on a worker that was free. It orders nothing; a test
+// that needs a job to have run waits for that job first.
 func settle(t *testing.T, env Env, marker *atomic.Bool, tenant uuid.UUID) {
 	t.Helper()
 	enqueue(t, env, tenant, Job{K: "marker"}, jobs.EnqueueOptions{}, true)
@@ -218,6 +221,9 @@ func Run(t *testing.T, f Factory) {
 		for range 3 {
 			enqueue(t, env, tenant, Job{K: "dedup", Key: "same"}, jobs.EnqueueOptions{DedupKey: "invoice-7:reminder"}, true)
 		}
+		// Workers run in parallel, so the marker alone does not prove the
+		// job had its turn: wait for the one run, then give a duplicate time.
+		testkit.Eventually(t, timeout, func() (bool, error) { return runs.Load() >= 1, nil })
 		settle(t, env, &markerDone, tenant)
 		if got := runs.Load(); got != 1 {
 			t.Fatalf("ran %d times, want once", got)
