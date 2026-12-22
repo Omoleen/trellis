@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"net/http"
 
 	"github.com/omoleen/trellis/app"
 	"github.com/omoleen/trellis/events"
@@ -17,18 +18,30 @@ func RunAPI(ctx context.Context, cfg config.Config) error {
 	if err != nil {
 		return err
 	}
-	mods := Modules(i)
-	RegisterWorkers(i, mods)
-	if err := i.Attach(nil); err != nil {
-		return err
-	}
-	handler, err := Router(ctx, i, mods)
+	handler, err := APIHandler(ctx, i)
 	if err != nil {
 		return err
 	}
 	return app.Run(ctx, i, app.Phases{
 		Intake: []app.Runner{app.NewHTTPRunner(cfg.HTTPAddr, handler), i.Instances},
 	}, budgets(cfg))
+}
+
+// APIHandler prepares everything the API does before serving: modules,
+// their job kinds and subscriptions, the insert-only queue driver, and a
+// cursor for every subscription. The cursor must exist before the API can
+// publish: a subscription starts at "now", so events committed before its
+// cursor existed (the API up, the worker not yet) would never be delivered.
+func APIHandler(ctx context.Context, i *Infra) (http.Handler, error) {
+	mods := Modules(i)
+	RegisterWorkers(i, mods)
+	if err := i.Attach(nil); err != nil {
+		return nil, err
+	}
+	if err := events.NewDispatcher(i.Events, i.Platform, 1).EnsureCursors(ctx); err != nil {
+		return nil, fmt.Errorf("event cursors: %w", err)
+	}
+	return Router(ctx, i, mods)
 }
 
 // RunWorker consumes WORKER_QUEUES, schedules periodic jobs and dispatches

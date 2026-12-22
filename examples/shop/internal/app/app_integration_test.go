@@ -34,9 +34,10 @@ func contract(t *testing.T) http.RoundTripper {
 
 // shop is the whole app in one process: the API's router and a worker.
 type shop struct {
-	api    *httptest.Server
-	issuer *testkit.Issuer
-	db     *pgxpool.Pool
+	api         *httptest.Server
+	issuer      *testkit.Issuer
+	db          *pgxpool.Pool
+	startWorker func()
 }
 
 func cfg(role string, db testkit.Database, iss *testkit.Issuer) config.Config {
@@ -51,7 +52,11 @@ func cfg(role string, db testkit.Database, iss *testkit.Issuer) config.Config {
 	}
 }
 
-func start(t *testing.T) shop {
+func start(t *testing.T) shop { return startWith(t, true) }
+
+// startWith starts the API, and the worker unless withWorker is false: then
+// shop.startWorker starts it later.
+func startWith(t *testing.T, withWorker bool) shop {
 	t.Helper()
 	ctx := context.Background()
 	db := pg.DB(t)
@@ -62,19 +67,27 @@ func start(t *testing.T) shop {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = infra.Close(context.Background()) })
-	mods := app.Modules(infra)
-	app.RegisterWorkers(infra, mods)
-	if err := infra.Attach(nil); err != nil {
-		t.Fatal(err)
-	}
-	handler, err := app.Router(ctx, infra, mods)
+	handler, err := app.APIHandler(ctx, infra)
 	if err != nil {
 		t.Fatal(err)
 	}
 	api := httptest.NewServer(handler)
 	t.Cleanup(api.Close)
+	pool, err := pgxpool.New(ctx, db.OwnerURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	if !withWorker {
+		return shop{api: api, issuer: iss, db: pool, startWorker: func() { runWorker(t, db, iss) }}
+	}
+	runWorker(t, db, iss)
+	return shop{api: api, issuer: iss, db: pool}
+}
 
-	workerCtx, stop := context.WithCancel(ctx)
+func runWorker(t *testing.T, db testkit.Database, iss *testkit.Issuer) {
+	t.Helper()
+	workerCtx, stop := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- app.RunWorker(workerCtx, cfg("worker", db, iss)) }()
 	t.Cleanup(func() {
@@ -83,12 +96,6 @@ func start(t *testing.T) shop {
 			t.Errorf("worker: %v", err)
 		}
 	})
-	pool, err := pgxpool.New(ctx, db.OwnerURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	return shop{api: api, issuer: iss, db: pool}
 }
 
 type caller struct {
@@ -200,5 +207,32 @@ func TestTenantsAndPermissionsAreEnforced(t *testing.T) {
 	}
 	if code, _, _ := writer.do(t, "POST", "/v1/orders", map[string]any{"customer": "typo"}); code != 400 {
 		t.Fatalf("an unknown field: %d, want 400", code)
+	}
+}
+
+// A brand-new deployment where the API comes up first: orders placed
+// before any worker has ever run are invoiced once one starts. (The
+// subscription cursors exist from the API's start, so its events are not
+// lost behind a cursor created later at "now".)
+func TestOrdersPlacedBeforeTheFirstWorkerAreInvoiced(t *testing.T) {
+	s := startWith(t, false)
+	clerk := caller{s: s, token: s.issuer.Token(t, testkit.TokenClaims{Subject: uuid.New(), Tenant: uuid.New(), Audience: audience,
+		Permissions: []string{orders.PermOrdersWrite, orders.PermOrdersRead, billing.PermInvoicesRead}})}
+	var paths []string
+	for range 3 {
+		code, _, h := clerk.do(t, "POST", "/v1/orders", map[string]any{
+			"customer_id": uuid.New(), "lines": []map[string]any{{"sku": "X", "quantity": 1, "unit_cents": 100}},
+		})
+		if code != 201 {
+			t.Fatalf("place: %d", code)
+		}
+		paths = append(paths, h.Get("Location"))
+	}
+	s.startWorker()
+	for _, p := range paths {
+		testkit.Eventually(t, 30*time.Second, func() (bool, error) {
+			_, got, _ := clerk.do(t, "GET", p, nil)
+			return got["status"] == "invoiced", nil
+		})
 	}
 }

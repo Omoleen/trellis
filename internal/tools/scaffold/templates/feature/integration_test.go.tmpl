@@ -30,12 +30,7 @@ func Test[[.DomainPascal]][[.FeaturePascal]]CreateAndTenantIsolation(t *testing.
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = infra.Close(context.Background()) })
-	mods := app.Modules(infra)
-	app.RegisterWorkers(infra, mods)
-	if err := infra.Attach(nil); err != nil {
-		t.Fatal(err)
-	}
-	handler, err := app.Router(ctx, infra, mods)
+	handler, err := app.APIHandler(ctx, infra)
 	if err != nil {
 		t.Fatal(err)
 	}
