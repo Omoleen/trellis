@@ -1,5 +1,6 @@
 -- Generated from River's migrator (river v0.51.2, schema "river"). Do not
 -- edit by hand: regenerate when River is upgraded.
+-- +allow-dml generated: the INSERT is River's own record of applied versions
 -- +goose Up
 -- +goose StatementBegin
 CREATE SCHEMA IF NOT EXISTS river;
