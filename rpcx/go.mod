@@ -8,7 +8,7 @@ require (
 	connectrpc.com/connect/v2 v2.2.0
 	github.com/go-chi/chi/v5 v5.5.0
 	github.com/google/uuid v1.6.0
-	github.com/omoleen/trellis v0.0.0
+	github.com/omoleen/trellis v0.1.0
 	github.com/sony/gobreaker/v2 v2.4.0
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20261202194610-22e8acf14972
 	google.golang.org/protobuf v1.36.12
