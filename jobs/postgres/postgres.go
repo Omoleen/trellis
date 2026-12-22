@@ -15,6 +15,7 @@ import (
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
 	"github.com/omoleen/trellis/jobs"
+	"github.com/omoleen/trellis/timeutil"
 )
 
 // args is the one Go type behind every kind. Kind comes from the field, so
@@ -35,6 +36,9 @@ type Driver struct {
 	client  *river.Client[pgx.Tx]
 	deliver jobs.Deliver
 }
+
+// clock decides whether a job's RunAt is in the future.
+var clock timeutil.Clock = timeutil.System{}
 
 // rescueMargin is how long past the longest handler timeout a job may stay
 // running before River decides its worker died and runs it again.
@@ -89,7 +93,13 @@ func New(pool *pgxpool.Pool, q *jobs.Queue, queues []jobs.QueueConfig, consume b
 
 func (d *Driver) InsertTx(ctx context.Context, tx pgx.Tx, msgs []jobs.Message) error {
 	for _, m := range msgs {
-		opts := &river.InsertOpts{Queue: m.Queue, ScheduledAt: m.RunAt, MaxAttempts: m.MaxAttempts}
+		opts := &river.InsertOpts{Queue: m.Queue, MaxAttempts: m.MaxAttempts}
+		// River makes any job with a ScheduledAt "scheduled", and its
+		// scheduler only makes those available every 5s: a job for now must
+		// not have one, or it waits up to 5s before any worker sees it.
+		if m.RunAt.After(clock.Now()) {
+			opts.ScheduledAt = m.RunAt
+		}
 		if m.DedupKey != "" {
 			opts.UniqueOpts = river.UniqueOpts{ByArgs: true}
 		}

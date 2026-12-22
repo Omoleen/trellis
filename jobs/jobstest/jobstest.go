@@ -6,6 +6,7 @@ package jobstest
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -161,6 +162,32 @@ const timeout = 60 * time.Second // covers one backend retry (River: about 1s ba
 
 // Run runs every scenario against the driver f builds.
 func Run(t *testing.T, f Factory) {
+	t.Run("a job for now starts promptly", func(t *testing.T) {
+		t.Parallel()
+		ran := make(chan time.Time, 1)
+		env := f(t, func(q *jobs.Queue, billing *database.TxManager) {
+			jobs.HandleKind(q, "jobstest.prompt", jobs.HandlerOptions{Tx: billing}, func(context.Context, auth.Principal, jobs.Job[Job]) error {
+				ran <- time.Now()
+				return nil
+			})
+		})
+		// Five in a row, each after the last ran: a driver that parks jobs
+		// until a periodic pass (River's scheduler runs every 5s) makes at
+		// least one wait past 2s. Not a latency target.
+		for i := range 5 {
+			committed := time.Now()
+			enqueue(t, env, uuid.New(), Job{K: "prompt", Key: fmt.Sprint(i)}, jobs.EnqueueOptions{}, true)
+			select {
+			case at := <-ran:
+				if waited := at.Sub(committed); waited > 2*time.Second {
+					t.Fatalf("job %d started %s after its transaction committed, want within 2s", i, waited)
+				}
+			case <-time.After(timeout):
+				t.Fatalf("job %d never ran", i)
+			}
+		}
+	})
+
 	t.Run("a committed job runs once as its domain role in its tenant", func(t *testing.T) {
 		t.Parallel()
 		var rec recorder
