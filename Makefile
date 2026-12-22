@@ -21,5 +21,5 @@ test:
 test-integration:   ## Postgres from TEST_POSTGRES_URL, or a container testkit starts
 	TEST_POSTGRES_URL='$(TEST_POSTGRES_URL)' go test -race -shuffle=on -count=1 -tags=integration ./...
 
-test-mutation:   ## slow; nightly (T16)
+test-mutation:   ## slow; nightly (T16). Use a Postgres server of its own: mutated testkit code can break other runs on a shared one.
 	TEST_POSTGRES_URL='$(TEST_POSTGRES_URL)' mewt run apperr auth database httpx migrate observability testkit

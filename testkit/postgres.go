@@ -22,8 +22,11 @@ type Postgres struct {
 	container *tcpostgres.PostgresContainer // nil when TEST_POSTGRES_URL is used
 	baseURL   *url.URL                      // app_owner on the server
 	template  string
-	seq       atomic.Int64
 }
+
+// dbSeq numbers test databases across every Postgres in the process, so two
+// instances never pick the same name.
+var dbSeq atomic.Int64
 
 type PostgresOptions struct {
 	Image       string // container fallback only, e.g. "postgres:17"
@@ -119,7 +122,7 @@ func (p *Postgres) DB(t testing.TB) Database {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	name := fmt.Sprintf("t_%d_%d_%s", os.Getpid(), p.seq.Add(1), sanitize(t.Name()))
+	name := fmt.Sprintf("t_%d_%d_%s", os.Getpid(), dbSeq.Add(1), sanitize(t.Name()))
 	if err := p.exec(ctx, fmt.Sprintf("CREATE DATABASE %s TEMPLATE %s",
 		pgx.Identifier{name}.Sanitize(), pgx.Identifier{p.template}.Sanitize())); err != nil {
 		t.Fatalf("clone template: %v", err)
