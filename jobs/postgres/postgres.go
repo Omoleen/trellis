@@ -52,6 +52,13 @@ func New(pool *pgxpool.Pool, q *jobs.Queue, queues []jobs.QueueConfig, consume b
 	cfg := &river.Config{
 		Schema:     "river",
 		JobTimeout: longest, // workers report their own (worker.Timeout); this is the fallback
+		// With a backlog, a queue fetches at most MaxWorkers jobs per
+		// cooldown. River's 100ms capped a 16-worker queue near 160 jobs/s
+		// whatever the database could do (BenchmarkJobThroughput: ~140/s at
+		// 100ms, ~500/s at 20ms, ~900/s at 10ms). 20ms is at most 50 fetches/s per queue per
+		// replica, and only while there is work; an idle queue waits on
+		// LISTEN and the poll interval.
+		FetchCooldown: 20 * time.Millisecond,
 		// A job still running this long belongs to a worker that died (J2):
 		// River runs it again. Each worker also reports its handler's own
 		// timeout (worker.Timeout), and River rescues no job sooner than that,

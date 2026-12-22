@@ -41,3 +41,24 @@ jobs:
           path: |
             mutation-status.json
             .mutation-floor
+
+  benchmarks:
+    runs-on: ubuntu-latest
+    permissions: { contents: read }
+    services:
+      postgres:
+        image: postgres:17
+        env: { POSTGRES_USER: app_owner, POSTGRES_PASSWORD: test, POSTGRES_DB: postgres }
+        options: >-
+          --health-cmd "pg_isready -U app_owner" --health-interval 2s --health-retries 30
+        ports: ["5432:5432"]
+    env:
+      TEST_POSTGRES_URL: postgres://app_owner:test@localhost:5432/postgres?sslmode=disable
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version-file: go.mod }
+      - name: per-transaction overhead and job throughput (compare runs with benchstat)
+        run: go test -tags=integration -run '^$' -bench . -benchmem -count=6 ./database ./jobs/postgres | tee bench.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: benchmarks, path: bench.txt }
