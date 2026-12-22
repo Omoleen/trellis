@@ -21,3 +21,17 @@ database/tx.go:run:rollback error                                   # needs the 
 database/tx.go:run:set tenant error                                 # same
 database/tx.go:Savepoint:rollback error                             # same
 database/tx.go:asRole:reset role error                              # same: SET LOCAL ROLE fails only on a broken connection
+
+# testkit: test helpers. These change no behaviour a caller can observe.
+testkit/*:t.Helper              removed                     # only changes the line a failure is reported at
+testkit/eventually.go:AOS/AS    backoff arithmetic          # polling interval, a tuning constant; Eventually's contract (stop on success, fail on error, fail at timeout) is tested
+testkit/issuer.go:NewIssuer     key generation/signer errors # crypto/rand and RS256 signer setup do not fail
+testkit/issuer.go:NewIssuer:CR  t.Cleanup(srv.Close)        # leaks a test server until the binary exits; not observable
+testkit/issuer.go:Token:COS     c.TTL == 0 -> c.TTL >= 0    # equivalent: >= 0 also replaces the default 0; negative TTLs (expired tokens) are kept either way
+testkit/issuer.go:Token:IF      Serialize error             # signing a map of claims does not fail
+testkit/issuer.go:writeJSON:CR  Content-Type header         # go-oidc does not require it
+testkit/postgres.go:container path (StartPostgres, Terminate) # runs only without TEST_POSTGRES_URL (local runs without `make deps`); CI uses the shared server
+testkit/postgres.go:ensureTemplate/DB/exec error paths       # a test server that rejects CREATE DATABASE or connections; the test fails either way
+testkit/postgres.go:ALTER ROLE app_rw                        # on a fresh server only (the shared server already has it); the container path covers it
+testkit/postgres.go:DB:AS       pid and sequence order       # equivalent: the name stays unique
+testkit/postgres.go:sanitize:IT keep every rune              # equivalent: names are quoted identifiers

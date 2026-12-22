@@ -171,3 +171,28 @@ func sanitizeKey(key string) string {
 	}
 	return b.String()
 }
+
+func TestLongTemplateKeysStillBuildAndReuse(t *testing.T) {
+	// Postgres cuts identifiers at 63 bytes. Without testkit's own limit, a
+	// long key would cut "<template>_building" down to the template's name.
+	server, _ := serverURL(t, pg.DB(t).OwnerURL)
+	t.Setenv("TEST_POSTGRES_URL", server)
+	ctx := context.Background()
+	key := "a-very-long-template-key-derived-from-a-hash-of-many-migration-files-" + uuid.NewString()
+	t.Cleanup(func() { dropTemplate(t, server, key) })
+	var migrations atomic.Int32
+	migrate := func(ctx context.Context, owner string) error { migrations.Add(1); return migrateFixture(ctx, owner) }
+	for range 2 {
+		p, err := testkit.StartPostgres(ctx, testkit.PostgresOptions{TemplateKey: key, Migrate: migrate})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var n int
+		if err := connect(t, p.DB(t).AppURL).QueryRow(ctx, `SELECT count(*) FROM public.notes`).Scan(&n); err != nil {
+			t.Fatalf("clone of a long-keyed template: %v", err)
+		}
+	}
+	if got := migrations.Load(); got != 1 {
+		t.Fatalf("long-keyed template migrated %d times, want once", got)
+	}
+}
