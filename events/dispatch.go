@@ -80,12 +80,15 @@ func (d *Dispatcher) dispatch(ctx context.Context, s Subscription) (int, error) 
 		// Only events whose transactions are older than every running one:
 		// identity positions are allocated before commit, so ordering by
 		// position alone could skip a slow transaction's event.
+		// ORDER BY names the table's columns: the output column txid_text is
+		// text, and sorting by it would put "1000" before "999", so a full
+		// batch would move the cursor past events it never delivered.
 		rows, err := conn.Query(ctx, `
-			SELECT txid::text, position, envelope FROM platform.events
-			WHERE event_type = $1
-			  AND (txid, position) > ($2::xid8, $3)
-			  AND txid < pg_snapshot_xmin(pg_current_snapshot())
-			ORDER BY txid, position
+			SELECT e.txid::text AS txid_text, e.position, e.envelope FROM platform.events e
+			WHERE e.event_type = $1
+			  AND (e.txid, e.position) > ($2::xid8, $3)
+			  AND e.txid < pg_snapshot_xmin(pg_current_snapshot())
+			ORDER BY e.txid, e.position
 			LIMIT $4`, s.EventType, txid, position, d.batch)
 		if err != nil {
 			return err
