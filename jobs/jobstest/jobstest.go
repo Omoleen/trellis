@@ -148,8 +148,6 @@ func writeEffect(ctx context.Context, billing *database.TxManager, key string) e
 	return err
 }
 
-// settle waits long enough for a wrong extra delivery to show up: until a
-// later marker job, enqueued after the jobs under test, has run.
 // settle enqueues a marker job and waits for it: time for anything enqueued
 // earlier to have run on a worker that was free. It orders nothing; a test
 // that needs a job to have run waits for that job first.

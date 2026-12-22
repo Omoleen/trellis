@@ -95,3 +95,25 @@ func TestDeclaredQueuesNeedNoHandlers(t *testing.T) {
 		t.Fatal("a typo was accepted")
 	}
 }
+
+// The driver gives River each kind's own timeout and rescues nothing
+// sooner than the longest: both come from the handlers.
+func TestTimeoutsComeFromTheHandlers(t *testing.T) {
+	t.Parallel()
+	q := jobs.New(slog.New(slog.DiscardHandler), time.Now)
+	tx := database.NewTxManager(nil, nil, "billing_rw", false)
+	if q.MaxTimeout() != 0 {
+		t.Fatalf("no handlers: MaxTimeout = %s", q.MaxTimeout())
+	}
+	jobs.Handle(q, jobs.HandlerOptions{Tx: tx, External: true, Queue: "external", Timeout: 5 * time.Minute}, noop[mail])
+	jobs.Handle(q, jobs.HandlerOptions{Tx: tx}, noop[recalc])
+	if got := q.Timeout(mail{}.Kind()); got != 5*time.Minute {
+		t.Errorf("Timeout(mail) = %s", got)
+	}
+	if got := q.Timeout(recalc{}.Kind()); got != time.Minute {
+		t.Errorf("Timeout(recalc) = %s, want the one-minute default", got)
+	}
+	if got := q.MaxTimeout(); got != 5*time.Minute {
+		t.Errorf("MaxTimeout = %s", got)
+	}
+}

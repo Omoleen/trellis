@@ -170,6 +170,19 @@ func (q *Queue) ParseQueues(spec string) ([]QueueConfig, error) {
 	return out, nil
 }
 
+// Timeout is kind's handler timeout; zero for an unregistered kind.
+func (q *Queue) Timeout(kind string) time.Duration { return q.handlers[kind].opts.Timeout }
+
+// MaxTimeout is the longest handler timeout: a driver must not take a job
+// still running for less than that as abandoned.
+func (q *Queue) MaxTimeout() time.Duration {
+	longest := time.Duration(0)
+	for _, h := range q.handlers {
+		longest = max(longest, h.opts.Timeout)
+	}
+	return longest
+}
+
 // Kinds lists the registered kinds; the driver registers one worker per kind.
 func (q *Queue) Kinds() []string {
 	kinds := make([]string, 0, len(q.handlers))

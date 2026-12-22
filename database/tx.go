@@ -4,13 +4,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/omoleen/trellis/apperr"
 )
 
 // DBTX is satisfied by *pgxpool.Pool and pgx.Tx and matches the interface sqlc
@@ -120,8 +124,11 @@ func (m *TxManager) within(ctx context.Context, scope Scope, readOnly bool, fn f
 			attempt--
 			continue
 		}
-		if err == nil || attempt > maxRetries || !retryable(err) {
-			return err
+		if err == nil {
+			return nil
+		}
+		if attempt > maxRetries || !retryable(err) {
+			return unavailable(ctx, err)
 		}
 		select {
 		case <-ctx.Done():
@@ -332,9 +339,41 @@ func current(ctx context.Context) (*txState, bool) {
 	return s, ok
 }
 
-// retryable covers serialization failures and deadlocks, and also queries a
-// hot standby cancelled because of replay conflicts (also SQLSTATE 40001).
+// retryable covers serialization failures and deadlocks, queries a hot
+// standby cancelled because of replay conflicts (also SQLSTATE 40001), and
+// connection failures before anything reached the server (a fresh
+// connection from the pool may work).
 func retryable(err error) bool {
 	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && (pgErr.Code == "40001" || pgErr.Code == "40P01")
+	if errors.As(err, &pgErr) {
+		return pgErr.Code == "40001" || pgErr.Code == "40P01"
+	}
+	return pgconn.SafeToRetry(err)
+}
+
+// unavailable turns a lost or refused database connection into
+// apperr.Unavailable (503, retry later), so callers fail fast with an error
+// that says what happened. Postgres commits atomically, so nothing is half
+// done; after a connection lost during COMMIT the outcome is unknown, which
+// is what idempotency keys are for. The caller's own cancellation stays as
+// it is.
+func unavailable(ctx context.Context, err error) error {
+	if ctx.Err() != nil || !connectionLost(err) {
+		return err
+	}
+	return apperr.Unavailable("database unavailable", err)
+}
+
+func connectionLost(err error) bool {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		// 08: connection exception; 57P01-57P03: the server is shutting
+		// down, crashed, or not accepting connections yet.
+		return strings.HasPrefix(pgErr.Code, "08") || pgErr.Code == "57P01" || pgErr.Code == "57P02" || pgErr.Code == "57P03"
+	}
+	var connectErr *pgconn.ConnectError
+	var netErr net.Error
+	return errors.As(err, &connectErr) || errors.As(err, &netErr) ||
+		errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, net.ErrClosed) ||
+		pgconn.SafeToRetry(err)
 }

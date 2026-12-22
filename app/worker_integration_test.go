@@ -58,7 +58,7 @@ func scheduler(t *testing.T, p *pgxpool.Pool, logs *lockedBuffer) *app.Scheduler
 	q := jobs.New(slog.New(slog.DiscardHandler), time.Now)
 	platform := database.NewTxManager(p, nil, "platform_rw", false)
 	jobs.Handle(q, jobs.HandlerOptions{Tx: platform}, func(context.Context, auth.Principal, jobs.Job[tick]) error { return nil })
-	d, err := postgres.New(p, q.Kinds(), nil, false)
+	d, err := postgres.New(p, q, nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +158,7 @@ func TestAWorkerDeliversEventsAndShutsDownCleanly(t *testing.T) {
 			return nil
 		}})
 	queues := []jobs.QueueConfig{{Name: "events", MaxWorkers: 2}}
-	d, err := postgres.New(p, q.Kinds(), queues, true)
+	d, err := postgres.New(p, q, queues, true)
 	if err != nil {
 		t.Fatal(err)
 	}

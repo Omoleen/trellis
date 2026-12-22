@@ -105,7 +105,7 @@ func NewInfra(ctx context.Context, cfg config.Config) (*Infra, error) {
 func (i *Infra) Attach(queues []jobs.QueueConfig) error {
 	switch i.Config.QueueBackend {
 	case "postgres":
-		d, err := jobspostgres.New(i.DB, i.Queue.Kinds(), queues, i.Config.Role == "worker")
+		d, err := jobspostgres.New(i.DB, i.Queue, queues, i.Config.Role == "worker")
 		if err != nil {
 			return err
 		}

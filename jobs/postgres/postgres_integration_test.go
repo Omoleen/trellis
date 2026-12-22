@@ -63,7 +63,7 @@ func factory(t *testing.T, register func(q *jobs.Queue, billing *database.TxMana
 	billing := database.NewTxManager(pool, nil, "billing_rw", false)
 	q := jobs.New(slog.New(slog.DiscardHandler), time.Now)
 	register(q, billing)
-	d, err := postgres.New(pool, q.Kinds(), []jobs.QueueConfig{{Name: "default", MaxWorkers: 4}, {Name: "external", MaxWorkers: 2}}, true)
+	d, err := postgres.New(pool, q, []jobs.QueueConfig{{Name: "default", MaxWorkers: 4}, {Name: "external", MaxWorkers: 2}}, true)
 	if err != nil {
 		t.Fatal(err)
 	}

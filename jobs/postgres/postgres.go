@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -28,17 +29,35 @@ type args struct {
 func (a args) Kind() string { return a.kind }
 
 type Driver struct {
+	queue   *jobs.Queue
 	pool    *pgxpool.Pool
 	workers *river.Workers
 	client  *river.Client[pgx.Tx]
 	deliver jobs.Deliver
 }
 
-// New builds the driver. kinds are the registered job kinds (Queue.Kinds());
-// consume is false in the API binary (insert only).
-func New(pool *pgxpool.Pool, kinds []string, queues []jobs.QueueConfig, consume bool) (*Driver, error) {
-	d := &Driver{pool: pool}
-	cfg := &river.Config{Schema: "river"}
+// rescueMargin is how long past the longest handler timeout a job may stay
+// running before River decides its worker died and runs it again.
+const rescueMargin = 30 * time.Second
+
+// New builds the driver for q, after every handler is registered; consume
+// is false in the API binary (insert only).
+func New(pool *pgxpool.Pool, q *jobs.Queue, queues []jobs.QueueConfig, consume bool) (*Driver, error) {
+	d := &Driver{pool: pool, queue: q}
+	kinds := q.Kinds()
+	longest := q.MaxTimeout()
+	if longest == 0 {
+		longest = time.Minute // an insert-only client: no handler, River's default
+	}
+	cfg := &river.Config{
+		Schema:     "river",
+		JobTimeout: longest, // workers report their own (worker.Timeout); this is the fallback
+		// A job still running this long belongs to a worker that died (J2):
+		// River runs it again. Each worker also reports its handler's own
+		// timeout (worker.Timeout), and River rescues no job sooner than that,
+		// so a slow job never runs twice at once.
+		RescueStuckJobsAfter: longest + rescueMargin,
+	}
 	// An insert-only client has no workers: River would otherwise refuse any
 	// kind missing from them. jobs.Enqueue already refuses kinds without a
 	// handler, for every driver.
@@ -93,6 +112,13 @@ func (d *Driver) Stop(ctx context.Context) error {
 type worker struct {
 	river.WorkerDefaults[args]
 	d *Driver
+}
+
+// Timeout is the handler's own (jobs.HandlerOptions.Timeout), never River's
+// one-minute default: River cancels the job at it and rescues an abandoned
+// job only after it.
+func (w *worker) Timeout(job *river.Job[args]) time.Duration {
+	return w.d.queue.Timeout(job.Kind)
 }
 
 func (w *worker) Work(ctx context.Context, job *river.Job[args]) error {

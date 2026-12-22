@@ -76,6 +76,7 @@ func (InvoiceCreatedV1) SchemaVersion() int { return 1 }
 
 type world struct {
 	db                        string // app_rw URL
+	owner                     string // app_owner URL: fault injection
 	billing, orders, platform *database.TxManager
 	tenant                    uuid.UUID
 	by                        auth.Principal
@@ -83,7 +84,8 @@ type world struct {
 
 func newWorld(t *testing.T) world {
 	t.Helper()
-	url := pg.DB(t).AppURL
+	db := pg.DB(t)
+	url := db.AppURL
 	pool, err := database.NewPool(context.Background(), url, "events-test", 10, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -92,6 +94,7 @@ func newWorld(t *testing.T) world {
 	tenant := uuid.New()
 	return world{
 		db:       url,
+		owner:    db.OwnerURL,
 		billing:  database.NewTxManager(pool, nil, "billing_rw", false),
 		orders:   database.NewTxManager(pool, nil, "orders_rw", false),
 		platform: database.NewTxManager(pool, nil, "platform_rw", false),
@@ -120,7 +123,7 @@ func (w world) start(t *testing.T, consume bool, subs ...events.Subscription) bi
 	for _, s := range subs {
 		bus.Subscribe(s)
 	}
-	d, err := postgres.New(pool, q.Kinds(), []jobs.QueueConfig{{Name: "events", MaxWorkers: 4}}, consume)
+	d, err := postgres.New(pool, q, []jobs.QueueConfig{{Name: "events", MaxWorkers: 4}}, consume)
 	if err != nil {
 		t.Fatal(err)
 	}

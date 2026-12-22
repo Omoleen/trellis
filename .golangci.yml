@@ -37,10 +37,11 @@ linters:
       - path: ^cmd/
         linters: [forbidigo]
         text: fmt\.Print
-      # testkit reads the files its caller's tests name (OpenAPI documents).
+      # testkit reads the files its caller's tests name (OpenAPI documents)
+      # and re-runs its own test binary as a child to kill (StartTestProcess).
       - path: ^testkit/
         linters: [gosec]
-        text: G304
+        text: G(204|304|702)
       # testkit and the jobs conformance suite are test infrastructure: they
       # wait and measure in wall-clock time.
       - path: ^(testkit|jobs/jobstest)/
