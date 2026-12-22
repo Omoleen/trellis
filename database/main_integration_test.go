@@ -39,6 +39,11 @@ func TestMain(m *testing.M) {
 		log.Fatal(err)
 	}
 	code := m.Run()
+	if sharedPair != nil {
+		if err := sharedPair.Terminate(ctx); err != nil {
+			log.Print(err)
+		}
+	}
 	if err := pg.Terminate(ctx); err != nil {
 		log.Print(err)
 	}

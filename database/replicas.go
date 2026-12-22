@@ -46,16 +46,22 @@ func (rs *ReplicaSet) refresh(ctx context.Context) {
 	ok := make([]*pgxpool.Pool, 0, len(rs.pools))
 	for i, p := range rs.pools {
 		cctx, cancel := context.WithTimeout(ctx, time.Second)
-		var lagSeconds float64
+		var lagSeconds *float64
 		// A replica that has replayed everything it received is caught up even
-		// if the primary has been idle; otherwise measure replay delay.
+		// if the primary has been idle; otherwise measure replay delay. With
+		// WAL waiting and no transaction replayed since the standby started,
+		// the delay is unknown (NULL): the replica is not used, never taken
+		// as caught up.
 		err := p.QueryRow(cctx, `
 			SELECT CASE WHEN pg_last_wal_receive_lsn() = pg_last_wal_replay_lsn() THEN 0
-			            ELSE COALESCE(EXTRACT(EPOCH FROM now() - pg_last_xact_replay_timestamp()), 0) END`).Scan(&lagSeconds)
+			            ELSE EXTRACT(EPOCH FROM now() - pg_last_xact_replay_timestamp()) END`).Scan(&lagSeconds)
 		cancel()
-		lag := time.Duration(lagSeconds * float64(time.Second))
-		if err != nil || lag > rs.maxLag {
-			rs.logger.WarnContext(ctx, "read replica excluded", "replica", i, "lag", lag, "err", err)
+		if err != nil || lagSeconds == nil {
+			rs.logger.WarnContext(ctx, "read replica excluded", "replica", i, "lag", "unknown", "err", err)
+			continue
+		}
+		if lag := time.Duration(*lagSeconds * float64(time.Second)); lag > rs.maxLag {
+			rs.logger.WarnContext(ctx, "read replica excluded", "replica", i, "lag", lag)
 			continue
 		}
 		ok = append(ok, p)
