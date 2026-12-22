@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/omoleen/trellis/apperr"
 )
@@ -82,5 +83,19 @@ func TestErrorTextForLogs(t *testing.T) {
 		if got := c.err.Error(); got != c.want {
 			t.Errorf("Error() = %q, want %q", got, c.want)
 		}
+	}
+}
+
+func TestRateLimitedCarriesWhenToRetry(t *testing.T) {
+	t.Parallel()
+	err := fmt.Errorf("wrapped: %w", apperr.RateLimited(1500*time.Millisecond))
+	if !errors.Is(err, apperr.ErrRateLimited) || !apperr.IsRetryable(err) {
+		t.Fatalf("kind/retryable wrong: %v", err)
+	}
+	if d, ok := apperr.RetryAfter(err); !ok || d != 1500*time.Millisecond {
+		t.Fatalf("RetryAfter = %s, %v", d, ok)
+	}
+	if _, ok := apperr.RetryAfter(apperr.NotFound("x")); ok {
+		t.Fatal("RetryAfter set on an error without one")
 	}
 }

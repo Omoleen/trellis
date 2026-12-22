@@ -3,6 +3,7 @@ package apperr
 import (
 	"errors"
 	"strings"
+	"time"
 )
 
 var (
@@ -11,7 +12,8 @@ var (
 	ErrForbidden       = errors.New("forbidden")
 	ErrNotFound        = errors.New("not found")
 	ErrConflict        = errors.New("conflict")
-	ErrUnavailable     = errors.New("unavailable") // transient; the caller may retry
+	ErrUnavailable     = errors.New("unavailable")  // transient; the caller may retry
+	ErrRateLimited     = errors.New("rate limited") // the caller may retry after RetryAfter
 )
 
 type FieldViolation struct {
@@ -22,11 +24,12 @@ type FieldViolation struct {
 // Error wraps one kind with a caller-safe message, optional field violations,
 // a retry hint, and an internal cause that is only logged.
 type Error struct {
-	Kind      error
-	Message   string
-	Fields    []FieldViolation
-	Retryable bool
-	Cause     error
+	Kind       error
+	Message    string
+	Fields     []FieldViolation
+	Retryable  bool
+	RetryAfter time.Duration // set for rate limits: when a retry can succeed
+	Cause      error
 }
 
 func (e *Error) Error() string {
@@ -61,6 +64,20 @@ func InFlight(msg string) error { return &Error{Kind: ErrConflict, Message: msg,
 // Stale reports a lost race: another writer changed the row first. Retrying
 // with fresh state can succeed.
 func Stale(msg string) error { return &Error{Kind: ErrConflict, Message: msg, Retryable: true} }
+
+// RateLimited reports a spent rate limit; a retry after retryAfter can succeed.
+func RateLimited(retryAfter time.Duration) error {
+	return &Error{Kind: ErrRateLimited, Message: "rate limit exceeded", Retryable: true, RetryAfter: retryAfter}
+}
+
+// RetryAfter returns how long the caller should wait, if err says.
+func RetryAfter(err error) (time.Duration, bool) {
+	var e *Error
+	if errors.As(err, &e) && e.RetryAfter > 0 {
+		return e.RetryAfter, true
+	}
+	return 0, false
+}
 
 func Unavailable(msg string, cause error) error {
 	return &Error{Kind: ErrUnavailable, Message: msg, Retryable: true, Cause: cause}

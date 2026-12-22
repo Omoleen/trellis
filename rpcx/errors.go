@@ -48,6 +48,8 @@ func ToConnectError(ctx context.Context, logger *slog.Logger, err error) error {
 		return connect.NewError(connect.CodeFailedPrecondition, apperr.SafeMessage(err, "conflict"))
 	case errors.Is(err, apperr.ErrUnavailable):
 		return connect.NewError(connect.CodeUnavailable, "unavailable")
+	case errors.Is(err, apperr.ErrRateLimited):
+		return connect.NewError(connect.CodeResourceExhausted, "rate limit exceeded")
 	case errors.Is(err, context.Canceled):
 		return connect.NewError(connect.CodeCanceled, "canceled")
 	case errors.Is(err, context.DeadlineExceeded):

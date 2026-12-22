@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"math"
 	"net/http"
+	"strconv"
 
 	"go.opentelemetry.io/otel/trace"
 
@@ -47,6 +49,13 @@ func WriteError(w http.ResponseWriter, r *http.Request, logger *slog.Logger, err
 	case errors.Is(err, apperr.ErrUnavailable):
 		p.Status, p.Title = http.StatusServiceUnavailable, "Temporarily unavailable"
 		w.Header().Set("Retry-After", "1")
+	case errors.Is(err, apperr.ErrRateLimited):
+		p.Status, p.Title = http.StatusTooManyRequests, "Too many requests"
+		retry := 1
+		if d, ok := apperr.RetryAfter(err); ok {
+			retry = int(math.Ceil(d.Seconds()))
+		}
+		w.Header().Set("Retry-After", strconv.Itoa(retry))
 	default:
 		p.Status, p.Title = http.StatusInternalServerError, "Internal error"
 		logger.ErrorContext(r.Context(), "unhandled error", "err", err)

@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/omoleen/trellis/apperr"
 	"github.com/omoleen/trellis/httpx"
@@ -47,6 +48,7 @@ func TestWriteErrorMapsEveryKind(t *testing.T) {
 		{apperr.Stale("invoice was modified"), 409, "invoice was modified", true},
 		{apperr.Unavailable("try later", errors.New("dial tcp")), 503, "", true},
 		{fmt.Errorf("wrapped: %w", apperr.NotFound("customer not found")), 404, "customer not found", false},
+		{apperr.RateLimited(2300 * time.Millisecond), 429, "", true},
 	}
 	for _, c := range cases {
 		t.Run(fmt.Sprint(c.status, c.err), func(t *testing.T) {
@@ -115,5 +117,14 @@ func TestErrorsMapOnlyThroughWriteError(t *testing.T) {
 	httpx.WriteError(httptest.NewRecorder(), httptest.NewRequest("GET", "/", nil), logger(&logs), apperr.NotFound("x"))
 	if logs.Len() != 0 {
 		t.Fatalf("a 404 was logged: %s", logs.String())
+	}
+}
+
+func TestRateLimitRetryAfterRoundsUp(t *testing.T) {
+	t.Parallel()
+	rec := httptest.NewRecorder()
+	httpx.WriteError(rec, httptest.NewRequest("GET", "/", nil), discard, apperr.RateLimited(2300*time.Millisecond))
+	if got := rec.Header().Get("Retry-After"); got != "3" {
+		t.Fatalf("Retry-After = %q, want 3 (never earlier than the limiter allows)", got)
 	}
 }
