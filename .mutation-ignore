@@ -1,0 +1,5 @@
+# Equivalent mutants (T16): the mutation does not change behaviour.
+# Format: <file>:<line>:<mutation> <old> -> <new>  # why it is equivalent
+apperr/apperr.go:45:CR    remove "if e.Cause == nil" branch  # returns [Kind, nil]; errors.Is/As skip nil entries
+apperr/apperr.go:45:IF    e.Cause == nil -> false            # same as above
+apperr/apperr.go:72:COS   e.Message != "" -> e.Message > ""  # identical for strings

@@ -67,3 +67,20 @@ func TestViolations(t *testing.T) {
 		t.Fatalf("plain error has violations: %+v", got)
 	}
 }
+
+func TestErrorTextForLogs(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		err  error
+		want string
+	}{
+		{apperr.NotFound("invoice not found"), "not found: invoice not found"},
+		{&apperr.Error{Kind: apperr.ErrConflict}, "conflict"},
+		{apperr.Unavailable("try again", errors.New("dial tcp: refused")), "unavailable: try again: dial tcp: refused"},
+	}
+	for _, c := range cases {
+		if got := c.err.Error(); got != c.want {
+			t.Errorf("Error() = %q, want %q", got, c.want)
+		}
+	}
+}

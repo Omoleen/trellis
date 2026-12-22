@@ -12,3 +12,6 @@ coverage.*
 .idea/
 .vscode/
 .DS_Store
+
+# Mutation testing state
+mewt.sqlite
