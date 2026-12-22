@@ -21,6 +21,9 @@ func TestCommands(t *testing.T) {
 		{[]string{"check-migrations", "../../internal/tools/migrationcheck/testdata/bad"}, 1, "D4"},
 		{[]string{"check-migrations", "/does/not/exist"}, 2, "no such file"},
 		{[]string{"add-migrations", t.TempDir()}, 0, "added 00001_schema_roles_and_extensions.sql"},
+		{[]string{"check-queries", "../../internal/tools/querycheck/testdata/good"}, 0, "saga candidate:"},
+		{[]string{"check-queries", "-strict", "orders", "../../internal/tools/querycheck/testdata/bad"}, 1, "orders is a strict domain"},
+		{[]string{"check-queries", "-nope", "x"}, 2, "usage"},
 	}
 	for _, c := range cases {
 		var out, errOut bytes.Buffer
