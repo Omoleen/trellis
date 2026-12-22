@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/omoleen/trellis/testkit"
+	"github.com/omoleen/trellis/testkit/openapitest"
 
 	"github.com/omoleen/trellis/examples/shop/internal/app"
 	"github.com/omoleen/trellis/examples/shop/internal/config"
@@ -24,6 +25,12 @@ import (
 )
 
 const audience = "https://shop.example.test"
+
+// contract checks every exchange against api/openapi (BASE §4): a route or
+// field the documents do not describe fails the test.
+func contract(t *testing.T) http.RoundTripper {
+	return openapitest.Load(t, "../../api/openapi/billing.yaml", "../../api/openapi/orders.yaml").Transport(t, http.DefaultTransport)
+}
 
 // shop is the whole app in one process: the API's router and a worker.
 type shop struct {
@@ -102,7 +109,7 @@ func (c caller) do(t *testing.T, method, path string, body any, headers ...strin
 	for i := 0; i+1 < len(headers); i += 2 {
 		req.Header.Set(headers[i], headers[i+1])
 	}
-	res, err := http.DefaultClient.Do(req)
+	res, err := (&http.Client{Transport: contract(t)}).Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}

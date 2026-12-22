@@ -18,10 +18,8 @@ const maxBody = 64 << 10
 
 func (h handlers) placeOrder(w http.ResponseWriter, r *http.Request) {
 	var req placeOrderRequest
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&req); err != nil {
-		httpx.WriteError(w, r, h.logger, apperr.Invalid("invalid request body: "+err.Error()))
+	if err := httpx.DecodeJSON(w, r, maxBody, &req); err != nil {
+		httpx.WriteError(w, r, h.logger, err)
 		return
 	}
 	lines := make([]orders.Line, len(req.Lines))

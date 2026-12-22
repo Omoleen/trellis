@@ -47,8 +47,9 @@ func Test[[.DomainPascal]][[.FeaturePascal]]CreateAndTenantIsolation(t *testing.
 			_ = json.NewEncoder(&buf).Encode(body)
 		}
 		req, _ := http.NewRequestWithContext(t.Context(), method, srv.URL+path, &buf)
+		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Authorization", "Bearer "+iss.Token(t, testkit.TokenClaims{Subject: uuid.New(), Tenant: tenant, Audience: cfg.APIAudience, Permissions: perms}))
-		res, err := http.DefaultClient.Do(req)
+		res, err := (&http.Client{Transport: contract(t)}).Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}

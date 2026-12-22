@@ -35,6 +35,10 @@ linters:
       - path: ^cmd/
         linters: [forbidigo]
         text: fmt\.Print
+      # testkit reads the files its caller's tests name (OpenAPI documents).
+      - path: ^testkit/
+        linters: [gosec]
+        text: G304
       # testkit is where waiting is implemented.
       - path: ^testkit/
         linters: [forbidigo]

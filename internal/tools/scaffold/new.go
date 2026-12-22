@@ -124,6 +124,8 @@ func NewDomain(root, domain string) ([]string, error) {
 			return "internal/domains/" + domain + "/" + domain + ".go"
 		case "migration.sql":
 			return migration
+		case "openapi.yaml":
+			return "api/openapi/" + domain + ".yaml"
 		}
 		return "internal/domains/" + domain + "/" + rel
 	})
@@ -196,6 +198,8 @@ func NewFeature(ctx context.Context, root, domain, feature, entity string, run R
 			return migration
 		case "integration_test.go":
 			return "internal/app/" + domain + "_" + feature + "_integration_test.go"
+		case "openapi_paths.yaml":
+			return "" // merged into the domain's document below
 		}
 		return ""
 	})
@@ -225,6 +229,10 @@ func NewFeature(ctx context.Context, root, domain, feature, entity string, run R
 		}
 		written = append(written, "internal/domains/"+domain+"/"+e.file)
 	}
+	if err := openapiAdd(root, domain, d); err != nil {
+		return written, err
+	}
+	written = append(written, "api/openapi/"+domain+".yaml")
 	if err := appendText(filepath.Join(ddir, "ownership.yaml"), fmt.Sprintf("%s: [%s.%s]", feature, domain, feature)); err != nil {
 		return written, err
 	}

@@ -1,0 +1,58 @@
+paths:
+  /v1/[[.Feature]]:
+    post:
+      operationId: create[[.Entity]]
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Repeating a request with the same key returns the first response.
+          schema: { type: string, maxLength: 255 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 200 }
+      responses:
+        "201":
+          description: The [[.EntityLower]], created.
+          headers:
+            Location: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/[[.Entity]]" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "429": { $ref: "#/components/responses/Problem" }
+  /v1/[[.Feature]]/{id}:
+    get:
+      operationId: get[[.Entity]]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The [[.EntityLower]].
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/[[.Entity]]" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "429": { $ref: "#/components/responses/Problem" }
+schemas:
+  [[.Entity]]:
+    type: object
+    additionalProperties: false
+    required: [id, name, created_at]
+    properties:
+      id: { type: string, format: uuid }
+      name: { type: string }
+      created_at: { type: string, format: date-time }

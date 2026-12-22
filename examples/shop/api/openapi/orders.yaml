@@ -1,0 +1,117 @@
+openapi: 3.1.0
+info:
+  title: shop orders
+  version: "1"
+  description: The orders domain's REST API. Every route needs a bearer token.
+security: [{ bearer: [] }]
+paths:
+  /v1/orders:
+    post:
+      operationId: placeOrder
+      summary: Place an order. Billing invoices it from the orders.order.placed event.
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [customer_id, lines]
+              properties:
+                customer_id: { type: string, format: uuid }
+                lines:
+                  type: array
+                  items: { $ref: "#/components/schemas/Line" }
+      responses:
+        "201":
+          description: The order, placed.
+          headers:
+            Location: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Order" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "429": { $ref: "#/components/responses/Problem" }
+  /v1/orders/{id}:
+    get:
+      operationId: getOrder
+      summary: An order, with its invoice once billing has created it.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The order.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Order" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "429": { $ref: "#/components/responses/Problem" }
+components:
+  securitySchemes:
+    bearer: { type: http, scheme: bearer, bearerFormat: JWT }
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: Repeating a request with the same key returns the first response.
+      schema: { type: string, maxLength: 255 }
+  responses:
+    Problem:
+      description: An RFC 9457 problem.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+  schemas:
+    Line:
+      type: object
+      additionalProperties: false
+      required: [sku, quantity, unit_cents]
+      properties:
+        sku: { type: string }
+        quantity: { type: integer, format: int32 }
+        unit_cents: { type: integer, format: int64 }
+    Order:
+      type: object
+      additionalProperties: false
+      required: [id, customer_id, status, total_cents, created_at, lines]
+      properties:
+        id: { type: string, format: uuid }
+        customer_id: { type: string, format: uuid }
+        status: { type: string, enum: [placed, invoiced] }
+        total_cents: { type: integer, format: int64, minimum: 0 }
+        created_at: { type: string, format: date-time }
+        lines: { type: array, items: { $ref: "#/components/schemas/Line" } }
+        invoice:
+          type: object
+          additionalProperties: false
+          required: [id, status, total_cents, currency]
+          properties:
+            id: { type: string, format: uuid }
+            status: { type: string, enum: [open, void] }
+            total_cents: { type: integer, format: int64 }
+            currency: { type: string, pattern: "^[A-Z]{3}$" }
+    Problem:
+      type: object
+      required: [type, title, status]
+      properties:
+        type: { type: string }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        trace_id: { type: string }
+        errors:
+          type: array
+          items:
+            type: object
+            required: [field, description]
+            properties:
+              field: { type: string }
+              description: { type: string }

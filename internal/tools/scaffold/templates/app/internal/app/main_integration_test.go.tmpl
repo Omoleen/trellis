@@ -6,18 +6,28 @@ import (
 	"context"
 	"database/sql"
 	"log"
+	"net/http"
 	"os"
+	"path/filepath"
 	"testing"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 
 	"github.com/omoleen/trellis/migrate"
 	"github.com/omoleen/trellis/testkit"
+	"github.com/omoleen/trellis/testkit/openapitest"
 
 	"[[.Module]]/migrations"
 )
 
 var pg *testkit.Postgres
+
+// contract checks every exchange against api/openapi (one document per
+// domain): a route or field the documents do not describe fails the test.
+func contract(t *testing.T) http.RoundTripper {
+	files, _ := filepath.Glob("../../api/openapi/*.yaml") // a constant pattern: never an error
+	return openapitest.Load(t, files...).Transport(t, http.DefaultTransport)
+}
 
 func TestMain(m *testing.M) {
 	ctx := context.Background()

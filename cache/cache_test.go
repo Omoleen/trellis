@@ -120,3 +120,40 @@ func TestNoneAlwaysMissesButStillRequiresATTL(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+// staleOnce misses the first Get after the first Set, whatever the store
+// holds: the lookup a caller made just before another caller's load stored
+// the value, arriving late.
+type staleOnce struct {
+	*memory.Store
+	set, missed atomic.Bool
+}
+
+func (s *staleOnce) Set(ctx context.Context, key string, value []byte, ttl time.Duration) error {
+	defer s.set.Store(true)
+	return s.Store.Set(ctx, key, value, ttl)
+}
+
+func (s *staleOnce) Get(ctx context.Context, key string) ([]byte, bool, error) {
+	if s.set.Load() && s.missed.CompareAndSwap(false, true) {
+		return nil, false, nil
+	}
+	return s.Store.Get(ctx, key)
+}
+
+// The window the stampede test can only hit by chance, made certain: a
+// caller whose lookup missed after the value was stored does not load again.
+func TestAMissJustAfterALoadDoesNotLoadAgain(t *testing.T) {
+	t.Parallel()
+	l := cache.NewLoader(&staleOnce{Store: newStore(t)})
+	var loads atomic.Int32
+	load := func(context.Context) (int, error) { loads.Add(1); return 7, nil }
+	for range 2 {
+		if v, err := cache.GetOrLoad(context.Background(), l, "k", time.Minute, load); err != nil || v != 7 {
+			t.Fatalf("got %d, %v", v, err)
+		}
+	}
+	if loads.Load() != 1 {
+		t.Fatalf("loaded %d times, want once", loads.Load())
+	}
+}

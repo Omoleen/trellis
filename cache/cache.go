@@ -66,6 +66,14 @@ func GetOrLoad[T any](ctx context.Context, l *Loader, key string, ttl time.Durat
 		}
 	}
 	v, err, _ := l.group.Do(key, func() (any, error) {
+		// A caller that missed just before another flight stored the value
+		// finds it here instead of loading again (C2).
+		if raw, found, err := l.store.Get(ctx, key); err == nil && found {
+			var v T
+			if json.Unmarshal(raw, &v) == nil {
+				return v, nil
+			}
+		}
 		v, err := load(ctx)
 		if err != nil {
 			return nil, err
