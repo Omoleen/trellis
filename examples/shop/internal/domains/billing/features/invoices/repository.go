@@ -22,12 +22,17 @@ func (r *Repository) q(ctx context.Context) *invoicesdb.Queries {
 	return invoicesdb.New(r.tx.Conn(ctx))
 }
 
-func (r *Repository) Create(ctx context.Context, i Invoice) (Invoice, error) {
+// Create inserts the invoice and its lines. created is false when the order
+// already has an invoice (a redelivered event): nothing is written.
+func (r *Repository) Create(ctx context.Context, i Invoice) (out Invoice, created bool, err error) {
 	row, err := r.q(ctx).CreateInvoice(ctx, invoicesdb.CreateInvoiceParams{
 		TenantID: i.TenantID, ID: i.ID, OrderID: i.OrderID, TotalCents: i.TotalCents, Currency: i.Currency,
 	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Invoice{}, false, nil
+	}
 	if err != nil {
-		return Invoice{}, err
+		return Invoice{}, false, err
 	}
 	p := invoicesdb.CreateInvoiceLinesParams{TenantID: i.TenantID, InvoiceID: i.ID}
 	for n, l := range i.Lines {
@@ -37,11 +42,20 @@ func (r *Repository) Create(ctx context.Context, i Invoice) (Invoice, error) {
 		p.UnitCents = append(p.UnitCents, l.UnitCents)
 	}
 	if err := r.q(ctx).CreateInvoiceLines(ctx, p); err != nil {
-		return Invoice{}, err
+		return Invoice{}, false, err
 	}
-	out := fromRow(row)
+	out = fromRow(row)
 	out.Lines = i.Lines
-	return out, nil
+	return out, true, nil
+}
+
+// Status is the invoice's status alone: what a job re-reads before acting (J11).
+func (r *Repository) Status(ctx context.Context, id uuid.UUID) (Status, error) {
+	s, err := r.q(ctx).InvoiceStatus(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", apperr.NotFound("invoice not found")
+	}
+	return Status(s), err
 }
 
 // Void writes a voided invoice if nobody changed it since it was read (D6).

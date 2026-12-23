@@ -14,6 +14,7 @@ import (
 const createInvoice = `-- name: CreateInvoice :one
 INSERT INTO billing.invoices (tenant_id, id, order_id, status, total_cents, currency)
 VALUES ($1, $2, $3, 'open', $4, $5)
+ON CONFLICT (tenant_id, order_id) DO NOTHING
 RETURNING tenant_id, id, order_id, status, total_cents, version, created_at, currency
 `
 
@@ -25,6 +26,8 @@ type CreateInvoiceParams struct {
 	Currency   string
 }
 
+// One invoice per order is the constraint's job (D15): a duplicate returns
+// no row instead of a read before every insert.
 func (q *Queries) CreateInvoice(ctx context.Context, arg CreateInvoiceParams) (BillingInvoice, error) {
 	row := q.db.QueryRow(ctx, createInvoice,
 		arg.TenantID,
@@ -164,6 +167,17 @@ func (q *Queries) InvoiceLines(ctx context.Context, invoiceID uuid.UUID) ([]Bill
 		return nil, err
 	}
 	return items, nil
+}
+
+const invoiceStatus = `-- name: InvoiceStatus :one
+SELECT status FROM billing.invoices WHERE id = $1
+`
+
+func (q *Queries) InvoiceStatus(ctx context.Context, id uuid.UUID) (string, error) {
+	row := q.db.QueryRow(ctx, invoiceStatus, id)
+	var status string
+	err := row.Scan(&status)
+	return status, err
 }
 
 const voidInvoice = `-- name: VoidInvoice :one

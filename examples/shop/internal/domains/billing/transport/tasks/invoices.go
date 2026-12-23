@@ -12,7 +12,7 @@ import (
 )
 
 func (k tasks) sendInvoiceEmail(ctx context.Context, p auth.Principal, job jobs.Job[invoices.SendInvoiceEmail]) error {
-	return k.f.Invoices.SendInvoiceEmail(ctx, p, job.Args.InvoiceID, job.ID.String())
+	return k.f.Invoices.SendInvoiceEmail(ctx, p, job.Args, job.ID.String())
 }
 
 func (k tasks) onOrderPlaced(ctx context.Context, p auth.Principal, e events.Envelope) error {

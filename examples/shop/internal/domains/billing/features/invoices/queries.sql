@@ -1,6 +1,9 @@
 -- name: CreateInvoice :one
+-- One invoice per order is the constraint's job (D15): a duplicate returns
+-- no row instead of a read before every insert.
 INSERT INTO billing.invoices (tenant_id, id, order_id, status, total_cents, currency)
 VALUES ($1, $2, $3, 'open', $4, $5)
+ON CONFLICT (tenant_id, order_id) DO NOTHING
 RETURNING *;
 
 -- name: CreateInvoiceLines :exec
@@ -20,6 +23,9 @@ SELECT * FROM billing.invoices WHERE id = $1 FOR UPDATE;
 
 -- name: InvoiceLines :many
 SELECT * FROM billing.invoice_lines WHERE invoice_id = $1 ORDER BY line;
+
+-- name: InvoiceStatus :one
+SELECT status FROM billing.invoices WHERE id = $1;
 
 -- name: VoidInvoice :one
 -- A conditional update (D6): no row back means another writer won.

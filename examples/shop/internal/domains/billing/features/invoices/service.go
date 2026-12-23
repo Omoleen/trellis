@@ -2,7 +2,6 @@ package invoices
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
 	"github.com/google/uuid"
@@ -53,21 +52,18 @@ func (s *Service) CreateForOrder(ctx context.Context, p auth.Principal, orderID 
 	}
 	var out Invoice
 	err = s.tx.WithinTx(ctx, database.Tenant(p.TenantID), func(ctx context.Context) error {
-		existing, err := s.repo.ByOrder(ctx, orderID)
-		if err == nil {
-			out = existing
-			return nil
-		}
-		if !errors.Is(err, apperr.ErrNotFound) {
+		created, ok, err := s.repo.Create(ctx, draft)
+		if err != nil {
 			return err
 		}
-		created, err := s.repo.Create(ctx, draft)
-		if err != nil {
+		if !ok { // already invoiced: return that invoice, enqueue and publish nothing again
+			out, err = s.repo.ByOrder(ctx, orderID)
 			return err
 		}
 		out = created
 		// The email and the event commit with the invoice, or not at all (J1, J7).
-		if err := jobs.Enqueue(ctx, s.jobs, p, SendInvoiceEmail{InvoiceID: created.ID}, jobs.EnqueueOptions{MaxAttempts: 16}); err != nil {
+		email := SendInvoiceEmail{InvoiceID: created.ID, TotalCents: created.TotalCents, Currency: created.Currency}
+		if err := jobs.Enqueue(ctx, s.jobs, p, email, jobs.EnqueueOptions{MaxAttempts: 16}); err != nil {
 			return err
 		}
 		return events.Publish(ctx, s.events, p, created.ID, created.Version, billing.InvoiceCreatedV1{
@@ -129,15 +125,26 @@ func (s *Service) Void(ctx context.Context, p auth.Principal, id uuid.UUID) (Inv
 	return out, err
 }
 
-// SendInvoiceEmail runs the external job: no transaction is open (J3).
-func (s *Service) SendInvoiceEmail(ctx context.Context, p auth.Principal, id uuid.UUID, idempotencyKey string) error {
-	inv, err := s.Get(ctx, p, id)
+// SendInvoiceEmail runs the external job: no transaction is open (J3). The
+// job carries what the email shows; only the status, which can change, is
+// read again (J11).
+func (s *Service) SendInvoiceEmail(ctx context.Context, p auth.Principal, job SendInvoiceEmail, idempotencyKey string) error {
+	if err := require(p, billing.PermInvoicesRead); err != nil {
+		return err
+	}
+	var status Status
+	err := s.tx.ReadTx(ctx, database.Tenant(p.TenantID), func(ctx context.Context) (err error) {
+		status, err = s.repo.Status(ctx, job.InvoiceID)
+		return err
+	})
 	if err != nil {
 		return err
 	}
-	if inv.Status == Void {
+	if status == Void {
 		return nil // voided before the email went out
 	}
+	inv := Invoice{TenantID: p.TenantID, ID: job.InvoiceID, TotalCents: job.TotalCents, Currency: job.Currency, Status: status}
+	id := job.InvoiceID
 	if err := s.mailer.SendInvoice(ctx, idempotencyKey, inv); err != nil {
 		return apperr.Unavailable("mail provider unavailable", fmt.Errorf("send invoice %s: %w", id, err))
 	}
