@@ -79,7 +79,7 @@ func NewInfra(ctx context.Context, cfg config.Config) (*Infra, error) {
 	}
 	i.Platform = database.NewTxManager(i.DB, nil, "platform_rw", false)
 	i.Queue = jobs.New(i.Logger, timeutil.System{}.Now)
-	i.Events = events.NewBus(i.Queue, timeutil.System{}.Now, cfg.ServiceName)
+	i.Events = events.NewBus(i.Queue, i.DB, timeutil.System{}.Now, cfg.ServiceName)
 	i.Idempotency = idempotency.New(i.Platform, 0)
 	i.Instances = instances.New(i.Platform, instances.Options{ID: instance + "/" + cfg.Role, Role: cfg.Role, Version: cfg.Version}, i.Logger)
 	switch cfg.PubSubBackend {

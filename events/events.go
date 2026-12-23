@@ -6,9 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/omoleen/trellis/apperr"
 	"github.com/omoleen/trellis/auth"
@@ -65,14 +69,72 @@ type Bus struct {
 	producer string
 	subs     []Subscription
 	names    map[string]bool
+	notify   notifier
+
+	// The subscriptions' cursors exist before this binary's first event
+	// commits (cursorsMu, cursorsReady): a subscription starts at "now",
+	// so an event committed before its cursor existed would never be
+	// delivered. Workers create them too; whichever runs first wins.
+	pool         *pgxpool.Pool
+	cursorsMu    sync.Mutex
+	cursorsReady bool
+}
+
+// notifier wakes dispatchers after a publishing transaction commits, with
+// at most one NOTIFY in flight per process: wake-ups that arrive meanwhile
+// are folded into the next. NOTIFY is not sent inside the publishing
+// transaction: Postgres serializes the commits of notifying transactions
+// on one database-wide lock, which capped write throughput. A lost wake-up
+// only delays delivery: dispatchers also poll.
+// notifyGather bounds what gathering adds to an event's delivery.
+const notifyGather = 10 * time.Millisecond
+
+type notifier struct {
+	pool        *pgxpool.Pool
+	busy, again atomic.Bool
+}
+
+// wake runs after a publishing transaction commits. It never waits for the
+// NOTIFY: the request that published has nothing more to do with it.
+func (n *notifier) wake(ctx context.Context) {
+	if n.pool == nil {
+		return
+	}
+	n.again.Store(true)
+	if n.busy.CompareAndSwap(false, true) {
+		go n.send(context.WithoutCancel(ctx))
+	}
+}
+
+// send notifies until no wake-up is pending; only one runs at a time. It
+// first waits notifyGather, so a burst of commits costs one NOTIFY: each one
+// is a transaction of its own and takes Postgres's notification lock.
+func (n *notifier) send(ctx context.Context) {
+	for {
+		for n.again.Swap(false) {
+			<-time.After(notifyGather)                                         // the sender's own goroutine; no request waits on it
+			n.again.Store(false)                                               // wake-ups during the wait are covered by this NOTIFY
+			_, _ = n.pool.Exec(ctx, `SELECT pg_notify('platform_events', '')`) // best effort: dispatchers poll too
+		}
+		n.busy.Store(false)
+		// A wake-up between the last Swap and releasing busy found busy set
+		// and left its work here: take it back unless another sender has.
+		if !n.again.Load() || !n.busy.CompareAndSwap(false, true) {
+			return
+		}
+	}
 }
 
 // DeliveryQueue is the delivery jobs' queue when a subscription names none.
 const DeliveryQueue = "events"
 
-func NewBus(q *jobs.Queue, now func() time.Time, producer string) *Bus {
+// NewBus builds the bus. pool sends the after-commit wake-ups to
+// dispatchers; nil sends none (dispatchers then find events by polling).
+func NewBus(q *jobs.Queue, pool *pgxpool.Pool, now func() time.Time, producer string) *Bus {
 	q.Declare(DeliveryQueue)
-	return &Bus{queue: q, now: now, producer: producer, names: map[string]bool{}}
+	b := &Bus{queue: q, now: now, producer: producer, names: map[string]bool{}, notify: notifier{pool: pool}}
+	b.pool = pool
+	return b
 }
 
 // Subscribe registers a subscription and its delivery handler.
@@ -109,6 +171,9 @@ func (b *Bus) Publish(ctx context.Context, by auth.Principal, e Envelope) error 
 	if tenant, ok := database.CurrentTenant(ctx); !ok || tenant != e.TenantID {
 		return errors.New("events: the event's tenant differs from the transaction's tenant")
 	}
+	if err := b.ensureCursors(ctx); err != nil {
+		return err
+	}
 	if e.EventID == uuid.Nil {
 		e.EventID = uuid.New()
 	}
@@ -126,9 +191,8 @@ func (b *Bus) Publish(ctx context.Context, by auth.Principal, e Envelope) error 
 		e.EventID, e.EventType, e.TenantID, body); err != nil {
 		return err
 	}
-	// Wakes the dispatcher when the transaction commits (NOTIFY is transactional).
-	_, err = tx.Exec(ctx, `SELECT pg_notify('platform_events', $1)`, e.EventType)
-	return err
+	// Wake the dispatchers once this commits (never inside it: see notifier).
+	return database.AfterCommit(ctx, b.notify.wake)
 }
 
 // Publish marshals p and publishes it for one aggregate.
@@ -154,4 +218,39 @@ func Decode[P Payload](e Envelope) (P, error) {
 		return p, &apperr.Error{Kind: apperr.ErrInvalidInput, Message: "undecodable event payload", Cause: err}
 	}
 	return p, nil
+}
+
+// ensureCursors creates the subscriptions' cursors once per bus, and
+// commits them before the publishing transaction can commit. It uses a
+// connection of its own, outside the pool: the publishers waiting for it
+// each hold a pool connection, so taking one from the pool could wait on
+// them forever.
+func (b *Bus) ensureCursors(ctx context.Context) error {
+	if b.pool == nil {
+		return nil
+	}
+	b.cursorsMu.Lock()
+	defer b.cursorsMu.Unlock()
+	if b.cursorsReady {
+		return nil
+	}
+	if err := b.createCursors(ctx); err != nil {
+		return fmt.Errorf("events: subscription cursors: %w", err)
+	}
+	b.cursorsReady = true
+	return nil
+}
+
+func (b *Bus) createCursors(ctx context.Context) error {
+	conn, err := pgx.ConnectConfig(ctx, b.pool.Config().ConnConfig.Copy())
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close(context.WithoutCancel(ctx)) }()
+	return pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SET LOCAL ROLE platform_rw`); err != nil {
+			return err
+		}
+		return insertCursors(ctx, tx, b.subs)
+	})
 }

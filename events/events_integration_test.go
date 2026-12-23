@@ -119,7 +119,7 @@ func (w world) start(t *testing.T, consume bool, subs ...events.Subscription) bi
 	}
 	t.Cleanup(pool.Close)
 	q := jobs.New(slog.New(slog.DiscardHandler), time.Now)
-	bus := events.NewBus(q, time.Now, "billing")
+	bus := events.NewBus(q, pool, time.Now, "billing")
 	for _, s := range subs {
 		bus.Subscribe(s)
 	}

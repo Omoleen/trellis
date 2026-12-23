@@ -62,7 +62,7 @@ func New(pool *pgxpool.Pool, q *jobs.Queue, queues []jobs.QueueConfig, consume b
 		// 100ms, ~500/s at 20ms, ~900/s at 10ms). 20ms is at most 50 fetches/s per queue per
 		// replica, and only while there is work; an idle queue waits on
 		// LISTEN and the poll interval.
-		FetchCooldown: 20 * time.Millisecond,
+		FetchCooldown: 5 * time.Millisecond,
 		// A job still running this long belongs to a worker that died (J2):
 		// River runs it again. Each worker also reports its handler's own
 		// timeout (worker.Timeout), and River rescues no job sooner than that,

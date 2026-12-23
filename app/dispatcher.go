@@ -85,6 +85,32 @@ func (r *DispatcherRunner) listen(ctx context.Context) error {
 		if err != nil && waitCtx.Err() == nil {
 			return err // the listening connection failed
 		}
+		if err == nil {
+			// Woken by a commit: others usually follow within milliseconds.
+			// Gather them into one cycle instead of one per event; each
+			// cycle costs a transaction per subscription.
+			if err := r.gather(ctx, conn); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }
+
+// gather waits up to gatherWindow and consumes the notifications that
+// arrive meanwhile.
+func (r *DispatcherRunner) gather(ctx context.Context, conn *pgx.Conn) error {
+	gctx, cancel := context.WithTimeout(ctx, gatherWindow)
+	defer cancel()
+	for {
+		if _, err := conn.WaitForNotification(gctx); err != nil {
+			if gctx.Err() != nil {
+				return nil // the window ended
+			}
+			return err
+		}
+	}
+}
+
+// gatherWindow bounds what gathering adds to an event's delivery.
+const gatherWindow = 10 * time.Millisecond

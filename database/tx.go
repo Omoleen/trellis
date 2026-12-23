@@ -139,10 +139,19 @@ func (m *TxManager) within(ctx context.Context, scope Scope, readOnly bool, fn f
 }
 
 func (m *TxManager) run(ctx context.Context, scope Scope, readOnly bool, fn func(ctx context.Context) error) (err error) {
-	opts := pgx.TxOptions{}
+	// One round trip opens the transaction and sets its role and tenant:
+	// BeginQuery runs over the simple protocol, which takes several
+	// statements. Both values are safe to inline: the role matched roleName
+	// in NewTxManager, and the tenant is a UUID formatted here.
+	begin := "BEGIN"
 	if readOnly {
-		opts.AccessMode = pgx.ReadOnly
+		begin = "BEGIN READ ONLY"
 	}
+	setup := "SELECT set_config('role', '" + m.role + "', true)"
+	if scope.tenant {
+		setup += ", set_config('app.tenant_id', '" + scope.tenantID.String() + "', true)"
+	}
+	opts := pgx.TxOptions{BeginQuery: begin + "; " + setup}
 	pool, onReplica := m.pool, false
 	if readOnly && m.replicas != nil && !primaryOnly(ctx) {
 		if r := m.replicas.pick(); r != nil {
@@ -154,7 +163,7 @@ func (m *TxManager) run(ctx context.Context, scope Scope, readOnly bool, fn func
 		if onReplica && ctx.Err() == nil {
 			return fmt.Errorf("%w: %w", errReplicaDown, err)
 		}
-		return fmt.Errorf("begin: %w", err)
+		return fmt.Errorf("begin as %s: %w", m.role, err)
 	}
 	defer func() {
 		rbErr := tx.Rollback(context.WithoutCancel(ctx))
@@ -165,14 +174,6 @@ func (m *TxManager) run(ctx context.Context, scope Scope, readOnly bool, fn func
 	if onReplica {
 		if err := checkReplayed(ctx, tx); err != nil {
 			return err
-		}
-	}
-	if err := setRole(ctx, tx, m.role); err != nil {
-		return err
-	}
-	if scope.tenant {
-		if _, err := tx.Exec(ctx, "SELECT set_config('app.tenant_id', $1, true)", scope.tenantID.String()); err != nil {
-			return fmt.Errorf("set tenant: %w", err)
 		}
 	}
 	state := &txState{tx: tx, scope: scope, readOnly: readOnly, role: m.role, strict: m.strict, hooks: &hooks{}}

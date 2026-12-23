@@ -146,7 +146,7 @@ func TestAWorkerDeliversEventsAndShutsDownCleanly(t *testing.T) {
 	logger := slog.New(slog.DiscardHandler)
 	billing := database.NewTxManager(p, nil, "billing_rw", false)
 	q := jobs.New(logger, time.Now)
-	bus := events.NewBus(q, time.Now, "billing")
+	bus := events.NewBus(q, p, time.Now, "billing")
 	var delivered atomic.Int64
 	bus.Subscribe(events.Subscription{EventType: "billing.invoice.created", Name: "billing.audit", Tx: billing,
 		Handle: func(_ context.Context, _ auth.Principal, e events.Envelope) error {

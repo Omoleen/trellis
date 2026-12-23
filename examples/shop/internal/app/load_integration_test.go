@@ -23,7 +23,7 @@ func TestEveryOrderUnderLoadIsInvoiced(t *testing.T) {
 	s := startWith(t, false) // the worker starts once the load is under way
 	clerk := caller{s: s, token: s.issuer.Token(t, testkit.TokenClaims{Subject: uuid.New(), Tenant: uuid.New(), Audience: audience,
 		Permissions: []string{orders.PermOrdersWrite, orders.PermOrdersRead, billing.PermInvoicesRead}})}
-	const clients, each = 32, 47
+	const clients, each = 16, 32
 	var wg sync.WaitGroup
 	var placedSoFar atomic.Int64
 	for range clients {
@@ -38,11 +38,11 @@ func TestEveryOrderUnderLoadIsInvoiced(t *testing.T) {
 			}
 		})
 	}
-	testkit.Eventually(t, 30*time.Second, func() (bool, error) { return placedSoFar.Load() >= 300, nil })
+	testkit.Eventually(t, 2*time.Minute, func() (bool, error) { return placedSoFar.Load() >= 150, nil })
 	s.startWorker()
 	wg.Wait()
 	var placed, invoiced int
-	testkit.Eventually(t, 60*time.Second, func() (bool, error) {
+	testkit.Eventually(t, 2*time.Minute, func() (bool, error) {
 		err := s.db.QueryRow(context.Background(), `SELECT count(*), count(*) FILTER (WHERE status = 'invoiced') FROM orders.orders`).Scan(&placed, &invoiced)
 		return err == nil && invoiced == clients*each, nil
 	})

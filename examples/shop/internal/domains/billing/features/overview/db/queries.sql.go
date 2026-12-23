@@ -14,12 +14,11 @@ import (
 
 const listInvoices = `-- name: ListInvoices :many
 SELECT i.id, i.order_id, i.status, i.total_cents, i.currency, i.created_at,
-       count(l.line)::int AS line_count
+       (SELECT count(*) FROM billing.invoice_lines l
+        WHERE l.tenant_id = i.tenant_id AND l.invoice_id = i.id)::int AS line_count
 FROM billing.invoices i
-LEFT JOIN billing.invoice_lines l ON l.invoice_id = i.id
-WHERE $1::timestamptz IS NULL
-   OR (i.created_at, i.id) < ($1::timestamptz, $2::uuid)
-GROUP BY i.tenant_id, i.id  -- the primary key: the other columns depend on it
+WHERE (i.created_at, i.id) < (coalesce($1::timestamptz, 'infinity'),
+                              coalesce($2::uuid, 'ffffffff-ffff-ffff-ffff-ffffffffffff'))
 ORDER BY i.created_at DESC, i.id DESC
 LIMIT $3::bigint
 `
@@ -40,7 +39,11 @@ type ListInvoicesRow struct {
 	LineCount  int32
 }
 
-// Keyset pagination (§4.4): newest first, after the cursor when one is given.
+// Keyset pagination (§4.4): newest first, after the cursor when one is
+// given. Page first, then count each returned invoice's lines: grouping
+// before the LIMIT would aggregate every invoice of the tenant for each
+// page. The cursor is one range (no "IS NULL OR"), so the index on
+// (tenant_id, created_at DESC, id DESC) serves the first page and the rest.
 func (q *Queries) ListInvoices(ctx context.Context, arg ListInvoicesParams) ([]ListInvoicesRow, error) {
 	rows, err := q.db.Query(ctx, listInvoices, arg.AfterCreated, arg.AfterID, arg.RowLimit)
 	if err != nil {

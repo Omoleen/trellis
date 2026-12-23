@@ -14,7 +14,7 @@ import (
 func TestTheBusDeclaresItsDeliveryQueue(t *testing.T) {
 	t.Parallel()
 	q := jobs.New(slog.New(slog.DiscardHandler), time.Now)
-	events.NewBus(q, time.Now, "test")
+	events.NewBus(q, nil, time.Now, "test")
 	if _, err := q.ParseQueues(events.DeliveryQueue + ":4"); err != nil {
 		t.Fatal(err)
 	}

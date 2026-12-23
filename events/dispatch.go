@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/omoleen/trellis/auth"
 	"github.com/omoleen/trellis/database"
@@ -35,9 +36,21 @@ func NewDispatcher(b *Bus, platform *database.TxManager, batch int) *Dispatcher 
 // newer than that oldest transaction). Subscribers are idempotent per
 // event_id (J3), so that overlap is harmless.
 func (d *Dispatcher) EnsureCursors(ctx context.Context) error {
-	return d.platform.WithinTx(ctx, database.Platform(), func(ctx context.Context) error {
-		conn := d.platform.Conn(ctx)
-		for _, s := range d.bus.Subscriptions() {
+	return ensureCursors(ctx, d.platform, d.bus.Subscriptions())
+}
+
+func ensureCursors(ctx context.Context, platform *database.TxManager, subs []Subscription) error {
+	return platform.WithinTx(ctx, database.Platform(), func(ctx context.Context) error {
+		return insertCursors(ctx, platform.Conn(ctx), subs)
+	})
+}
+
+// insertCursors creates the missing cursors, in conn's open transaction.
+func insertCursors(ctx context.Context, conn interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+}, subs []Subscription) error {
+	{
+		for _, s := range subs {
 			if _, err := conn.Exec(ctx, `
 				INSERT INTO platform.event_cursors (subscriber, event_type, txid, position)
 				SELECT $1, $2,
@@ -48,7 +61,7 @@ func (d *Dispatcher) EnsureCursors(ctx context.Context) error {
 			}
 		}
 		return nil
-	})
+	}
 }
 
 // DispatchOnce moves up to batch events for each subscriber whose cursor is
