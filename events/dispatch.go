@@ -29,14 +29,20 @@ func NewDispatcher(b *Bus, platform *database.TxManager, batch int) *Dispatcher 
 	return &Dispatcher{bus: b, platform: platform, batch: batch}
 }
 
-// EnsureCursors creates a cursor for every subscriber this binary knows.
+// EnsureCursors creates a cursor for every subscriber of a retained event
+// type this binary knows (Bus.Retain), and refuses a subscriber that starts
+// from "earliest" on a type that is not retained.
 // "earliest" replays the retained log. "now" starts at the oldest transaction
 // still running on the server: it never misses an event committed after the
 // subscriber started, and may also receive a few committed just before (those
 // newer than that oldest transaction). Subscribers are idempotent per
 // event_id (J3), so that overlap is harmless.
 func (d *Dispatcher) EnsureCursors(ctx context.Context) error {
-	return ensureCursors(ctx, d.platform, d.bus.Subscriptions())
+	subs, err := d.bus.retainedSubscriptions()
+	if err != nil {
+		return err
+	}
+	return ensureCursors(ctx, d.platform, subs)
 }
 
 func ensureCursors(ctx context.Context, platform *database.TxManager, subs []Subscription) error {
@@ -65,7 +71,9 @@ func insertCursors(ctx context.Context, conn interface {
 }
 
 // DispatchOnce moves up to batch events for each subscriber whose cursor is
-// free. It reports how many deliveries it enqueued.
+// free. It reports how many deliveries it enqueued. It serves every
+// subscription that has a cursor, retained or not: when a type stops being
+// retained, the events older binaries wrote to the log still drain.
 func (d *Dispatcher) DispatchOnce(ctx context.Context) (int, error) {
 	total := 0
 	for _, s := range d.bus.Subscriptions() {

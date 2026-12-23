@@ -69,6 +69,7 @@ type Bus struct {
 	producer string
 	subs     []Subscription
 	names    map[string]bool
+	retained map[string]bool // event types kept in the log (Retain)
 	notify   notifier
 
 	// The subscriptions' cursors exist before this binary's first event
@@ -132,7 +133,7 @@ const DeliveryQueue = "events"
 // dispatchers; nil sends none (dispatchers then find events by polling).
 func NewBus(q *jobs.Queue, pool *pgxpool.Pool, now func() time.Time, producer string) *Bus {
 	q.Declare(DeliveryQueue)
-	b := &Bus{queue: q, now: now, producer: producer, names: map[string]bool{}, notify: notifier{pool: pool}}
+	b := &Bus{queue: q, now: now, producer: producer, names: map[string]bool{}, retained: map[string]bool{}, notify: notifier{pool: pool}}
 	b.pool = pool
 	return b
 }
@@ -151,13 +152,43 @@ func (b *Bus) Subscribe(s Subscription) {
 		})
 }
 
-// Subscriptions is what the dispatcher serves.
+// Retain keeps these event types in the event log (platform.events), from
+// which the dispatcher delivers them (J7). A retained type can be replayed
+// (a subscriber From "earliest"), is delivered to subscribers that only
+// newer binaries know, and keeps one record of every event. Every other
+// type is delivered directly: Publish inserts each subscriber's delivery
+// job in the publishing transaction, with no log row, dispatcher or NOTIFY.
+func (b *Bus) Retain(eventTypes ...string) {
+	for _, t := range eventTypes {
+		b.retained[t] = true
+	}
+}
+
+// Retained reports whether the event type is kept in the log.
+func (b *Bus) Retained(eventType string) bool { return b.retained[eventType] }
+
+// Subscriptions is every subscription this binary knows.
 func (b *Bus) Subscriptions() []Subscription { return b.subs }
 
-// Publish appends the event to the event log (platform.events) in the
-// caller's transaction (J7). It does not need to know the subscribers: the
-// dispatcher fans out from the log, so a subscriber added by newer code still
-// receives events written by older code.
+// retainedSubscriptions are the ones that need a cursor. A subscription
+// starting from "earliest" on a type that is not retained is an error:
+// there is no log to replay.
+func (b *Bus) retainedSubscriptions() ([]Subscription, error) {
+	var out []Subscription
+	for _, s := range b.subs {
+		switch {
+		case b.retained[s.EventType]:
+			out = append(out, s)
+		case s.From == "earliest":
+			return nil, fmt.Errorf("events: subscriber %s starts from the earliest %s, which is not retained (Bus.Retain)", s.Name, s.EventType)
+		}
+	}
+	return out, nil
+}
+
+// Publish publishes the event in the caller's transaction (J7): into the
+// event log for a retained type, else as one delivery job per subscriber
+// this binary knows. Either way it commits or rolls back with the caller.
 func (b *Bus) Publish(ctx context.Context, by auth.Principal, e Envelope) error {
 	tx, ok := database.TxFromContext(ctx)
 	if !ok {
@@ -171,9 +202,6 @@ func (b *Bus) Publish(ctx context.Context, by auth.Principal, e Envelope) error 
 	if tenant, ok := database.CurrentTenant(ctx); !ok || tenant != e.TenantID {
 		return errors.New("events: the event's tenant differs from the transaction's tenant")
 	}
-	if err := b.ensureCursors(ctx); err != nil {
-		return err
-	}
 	if e.EventID == uuid.Nil {
 		e.EventID = uuid.New()
 	}
@@ -182,6 +210,12 @@ func (b *Bus) Publish(ctx context.Context, by auth.Principal, e Envelope) error 
 	e.OccurredAt = b.now()
 	e.CorrelationID = observability.CorrelationID(ctx)
 	e.Traceparent = observability.Traceparent(ctx)
+	if !b.retained[e.EventType] {
+		return b.deliver(ctx, e)
+	}
+	if err := b.ensureCursors(ctx); err != nil {
+		return err
+	}
 	body, err := json.Marshal(e)
 	if err != nil {
 		return err
@@ -193,6 +227,24 @@ func (b *Bus) Publish(ctx context.Context, by auth.Principal, e Envelope) error 
 	}
 	// Wake the dispatchers once this commits (never inside it: see notifier).
 	return database.AfterCommit(ctx, b.notify.wake)
+}
+
+// deliver enqueues the event's delivery to each subscriber of its type, in
+// the publishing transaction: the same job, principal and dedup key the
+// dispatcher uses for a retained type.
+func (b *Bus) deliver(ctx context.Context, e Envelope) error {
+	for _, s := range b.subs {
+		if s.EventType != e.EventType {
+			continue
+		}
+		by := auth.System("dispatcher", e.TenantID, e.ActorID)
+		if err := jobs.Enqueue(ctx, b.queue, by, Delivery{Subscriber: s.Name, Event: e}, jobs.EnqueueOptions{
+			DedupKey: s.Name + ":" + e.EventID.String(),
+		}); err != nil {
+			return fmt.Errorf("events: deliver %s to %s: %w", e.EventType, s.Name, err)
+		}
+	}
+	return nil
 }
 
 // Publish marshals p and publishes it for one aggregate.
@@ -242,6 +294,10 @@ func (b *Bus) ensureCursors(ctx context.Context) error {
 }
 
 func (b *Bus) createCursors(ctx context.Context) error {
+	subs, err := b.retainedSubscriptions()
+	if err != nil {
+		return err
+	}
 	conn, err := pgx.ConnectConfig(ctx, b.pool.Config().ConnConfig.Copy())
 	if err != nil {
 		return err
@@ -251,6 +307,6 @@ func (b *Bus) createCursors(ctx context.Context) error {
 		if _, err := tx.Exec(ctx, `SET LOCAL ROLE platform_rw`); err != nil {
 			return err
 		}
-		return insertCursors(ctx, tx, b.subs)
+		return insertCursors(ctx, tx, subs)
 	})
 }

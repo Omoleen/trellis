@@ -30,6 +30,7 @@ func TestAnEventPublishedBeforeAnyCursorExistsIsDelivered(t *testing.T) {
 	t.Cleanup(pool.Close)
 	q := jobs.New(slog.New(slog.DiscardHandler), time.Now)
 	bus := events.NewBus(q, pool, time.Now, "billing") // no EnsureCursors anywhere
+	bus.Retain(InvoiceCreatedV1{}.EventType())
 	bus.Subscribe(subscriber(w, "orders.early", "now", &in))
 	d, err := postgres.New(pool, q, nil, false)
 	if err != nil {

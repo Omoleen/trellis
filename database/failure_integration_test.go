@@ -61,20 +61,25 @@ func TestBeginFailureIsReturned(t *testing.T) {
 	}
 }
 
-func TestUnknownRoleFailsBeforeFnRuns(t *testing.T) {
+// An unknown role fails the transaction at its first statement, which
+// carries BEGIN and the role (pipelined): no statement runs under the
+// connection's own role, and the error names the role. Joining another
+// domain's transaction as it fails at the role switch, before fn runs.
+func TestUnknownRoleFailsAtTheFirstStatement(t *testing.T) {
 	t.Parallel()
 	m := setup(t, false)
 	nobody := database.NewTxManager(m.pool, nil, "nobody_rw", false)
 	tenant := database.Tenant(uuid.New())
-	var ran atomic.Bool
-	fn := func(context.Context) error { ran.Store(true); return nil }
-	// The role is set in the same round trip as BEGIN: an unknown one fails
-	// there, naming the role.
-	if err := nobody.WithinTx(context.Background(), tenant, fn); err == nil || !strings.Contains(err.Error(), "begin as nobody_rw") || !strings.Contains(err.Error(), "does not exist") {
+	first := func(ctx context.Context) error {
+		_, err := nobody.Conn(ctx).Exec(ctx, "SELECT 1")
+		return err
+	}
+	if err := nobody.WithinTx(context.Background(), tenant, first); err == nil || !strings.Contains(err.Error(), "begin as nobody_rw") || !strings.Contains(err.Error(), "does not exist") {
 		t.Fatalf("outermost: got %v, want the begin error naming the role", err)
 	}
+	var ran atomic.Bool
 	err := m.orders.WithinTx(context.Background(), tenant, func(ctx context.Context) error {
-		return nobody.WithinTx(ctx, tenant, fn)
+		return nobody.WithinTx(ctx, tenant, func(context.Context) error { ran.Store(true); return nil })
 	})
 	if err == nil || !strings.Contains(err.Error(), "set role") {
 		t.Fatalf("joined: got %v, want a set role error", err)

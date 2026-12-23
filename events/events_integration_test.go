@@ -111,7 +111,14 @@ type binary struct {
 	dispatcher *events.Dispatcher
 }
 
+// start is a binary whose bus retains the test's event type: these tests
+// are about the event log and its dispatcher. startWith chooses.
 func (w world) start(t *testing.T, consume bool, subs ...events.Subscription) binary {
+	t.Helper()
+	return w.startWith(t, true, consume, subs...)
+}
+
+func (w world) startWith(t *testing.T, retain, consume bool, subs ...events.Subscription) binary {
 	t.Helper()
 	pool, err := database.NewPool(context.Background(), w.db, "events-binary", 10, 0)
 	if err != nil {
@@ -120,6 +127,9 @@ func (w world) start(t *testing.T, consume bool, subs ...events.Subscription) bi
 	t.Cleanup(pool.Close)
 	q := jobs.New(slog.New(slog.DiscardHandler), time.Now)
 	bus := events.NewBus(q, pool, time.Now, "billing")
+	if retain {
+		bus.Retain(InvoiceCreatedV1{}.EventType())
+	}
 	for _, s := range subs {
 		bus.Subscribe(s)
 	}
