@@ -14,13 +14,18 @@ import (
 
 func TestNew[[.Entity]](t *testing.T) {
 	t.Parallel()
+[[- if eq .Tenancy "rls"]]
 	tenant := uuid.New()
 	got, err := [[.Feature]].New[[.Entity]](tenant, "  first  ")
 	if err != nil || got.Name != "first" || got.TenantID != tenant || got.ID == uuid.Nil {
+[[- else]]
+	got, err := [[.Feature]].New[[.Entity]]("  first  ")
+	if err != nil || got.Name != "first" || got.ID == uuid.Nil {
+[[- end]]
 		t.Fatalf("New[[.Entity]] = %+v, %v", got, err)
 	}
 	for _, name := range []string{"", "   ", strings.Repeat("x", 201)} {
-		if _, err := [[.Feature]].New[[.Entity]](tenant, name); !errors.Is(err, apperr.ErrInvalidInput) {
+		if _, err := [[.Feature]].New[[.Entity]]([[if eq .Tenancy "rls"]]tenant, [[end]]name); !errors.Is(err, apperr.ErrInvalidInput) {
 			t.Errorf("name %q: err = %v, want invalid", name, err)
 		}
 	}

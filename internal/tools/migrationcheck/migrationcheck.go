@@ -14,6 +14,8 @@ import (
 	"time"
 
 	pg "github.com/pganalyze/pg_query_go/v6"
+
+	"github.com/omoleen/trellis/internal/tools/tenancy"
 )
 
 // Finding is one broken rule.
@@ -31,8 +33,9 @@ var (
 // platformSchemas hold platform tables: no tenant rules apply there.
 var platformSchemas = []string{"platform", "river", "public", "pg_catalog"}
 
-// Check reads every migration in dir, in order.
-func Check(dir string) ([]Finding, error) {
+// Check reads every migration in dir, in order. The tenant rules (D4, D5)
+// apply to an RLS app only: an app without tenants has no tenant_id.
+func Check(dir string, mode tenancy.Mode) ([]Finding, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
@@ -62,7 +65,7 @@ func Check(dir string) ([]Finding, error) {
 		if err != nil {
 			return nil, err
 		}
-		fs, err := checkSchema(name, string(src), dataSoFar)
+		fs, err := checkSchema(name, string(src), dataSoFar, mode == tenancy.RLS)
 		if err != nil {
 			return nil, err
 		}
@@ -73,6 +76,7 @@ func Check(dir string) ([]Finding, error) {
 
 type file struct {
 	name      string
+	tenants   bool // D4 and D5 apply: the app is RLS
 	notx      bool // -- +goose NO TRANSACTION
 	allowDML  bool // -- +allow-dml <reason>: generated files only
 	platform  bool // -- +platform-table <reason>
@@ -88,8 +92,8 @@ type table struct {
 
 func (f *file) add(rule, msg string) { f.out = append(f.out, Finding{f.name, rule, msg}) }
 
-func checkSchema(name, src string, dataSoFar []string) ([]Finding, error) {
-	f := &file{name: name, created: map[string]*table{}}
+func checkSchema(name, src string, dataSoFar []string, tenants bool) ([]Finding, error) {
+	f := &file{name: name, tenants: tenants, created: map[string]*table{}}
 	for _, line := range strings.Split(src, "\n") {
 		l := strings.TrimSpace(line)
 		switch {
@@ -118,7 +122,7 @@ func checkSchema(name, src string, dataSoFar []string) ([]Finding, error) {
 		f.statement(raw.Stmt, &schemas)
 	}
 	for key, t := range f.created {
-		if f.platform || slices.Contains(platformSchemas, strings.Split(key, ".")[0]) {
+		if !f.tenants || f.platform || slices.Contains(platformSchemas, strings.Split(key, ".")[0]) {
 			continue
 		}
 		switch {
@@ -242,7 +246,7 @@ func (f *file) statement(n *pg.Node, schemas *[]string) {
 // foreignKey checks D5: a foreign key between two domain tables includes
 // tenant_id on both sides.
 func (f *file) foreignKey(from string, con *pg.Constraint, columnCols []string) {
-	if con == nil || con.Contype != pg.ConstrType_CONSTR_FOREIGN {
+	if !f.tenants || con == nil || con.Contype != pg.ConstrType_CONSTR_FOREIGN {
 		return
 	}
 	to := key(con.Pktable)

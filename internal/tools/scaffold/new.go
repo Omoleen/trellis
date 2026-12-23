@@ -15,6 +15,7 @@ import (
 	"golang.org/x/mod/semver"
 
 	"github.com/omoleen/trellis/internal/tools/addmigrations"
+	"github.com/omoleen/trellis/internal/tools/tenancy"
 	"github.com/omoleen/trellis/migrations"
 )
 
@@ -38,6 +39,7 @@ type AppOptions struct {
 	Name           string // defaults to the directory's name
 	TrellisVersion string // defaults to v0.0.0
 	TrellisPath    string // a local platform checkout: adds a replace directive
+	Tenancy        string // rls (the default) or none: recorded in trellis.yaml (ADR-6)
 }
 
 // The platform's tools every app pins (go tool ...).
@@ -56,6 +58,10 @@ func NewApp(ctx context.Context, o AppOptions, run Runner) ([]string, error) {
 	}
 	if !appName.MatchString(o.Name) {
 		return nil, fmt.Errorf("app name %q: lowercase letters, digits and dashes (it names the database and the compose project)", o.Name)
+	}
+	mode, err := tenancy.Parse(o.Tenancy)
+	if err != nil {
+		return nil, err
 	}
 	if entries, err := os.ReadDir(o.Dir); err == nil && len(entries) > 0 {
 		return nil, fmt.Errorf("%s is not empty", o.Dir)
@@ -79,7 +85,7 @@ func NewApp(ctx context.Context, o AppOptions, run Runner) ([]string, error) {
 	}
 	d := data{Module: o.Module, Name: o.Name, Package: strings.ReplaceAll(o.Name, "-", ""),
 		TrellisVersion: o.TrellisVersion, TrellisPath: o.TrellisPath,
-		BuildContext: "..", Dockerfile: "Dockerfile", AppDir: "."}
+		BuildContext: "..", Dockerfile: "Dockerfile", AppDir: ".", Tenancy: mode}
 	written, err := render("app", d, o.Dir, func(rel string) string {
 		if rel == "gitignore" {
 			return ".gitignore"
@@ -123,7 +129,11 @@ func NewDomain(root, domain string) ([]string, error) {
 	if _, err := os.Stat(dir); err == nil {
 		return nil, fmt.Errorf("domain %s already exists", domain)
 	}
-	d := data{Module: mod, Domain: domain, DomainPascal: pascal(domain)}
+	mode, err := tenancy.Read(root)
+	if err != nil {
+		return nil, err
+	}
+	d := data{Module: mod, Domain: domain, DomainPascal: pascal(domain), Tenancy: mode}
 	num, err := nextMigration(root)
 	if err != nil {
 		return nil, err
@@ -154,7 +164,8 @@ func NewDomain(root, domain string) ([]string, error) {
 }
 
 // NewFeature adds a write feature to a domain: an entity with its rules, a
-// table it owns (migration, RLS, grants, ownership.yaml), its sqlc queries
+// table it owns (migration, RLS unless the app has no tenants, grants,
+// ownership.yaml), its sqlc queries
 // and repository, a service with permission checks, two REST routes, and
 // unit and integration tests. run executes sqlc.
 func NewFeature(ctx context.Context, root, domain, feature, entity string, run Runner) ([]string, error) {
@@ -179,8 +190,12 @@ func NewFeature(ctx context.Context, root, domain, feature, entity string, run R
 	if !regexp.MustCompile(`^[A-Z][A-Za-z0-9]*$`).MatchString(entity) {
 		return nil, fmt.Errorf("entity %q: an exported Go type name", entity)
 	}
+	mode, err := tenancy.Read(root)
+	if err != nil {
+		return nil, err
+	}
 	d := data{Module: mod, Domain: domain, DomainPascal: pascal(domain), Feature: feature, FeaturePascal: pascal(feature),
-		Entity: entity, EntityLower: strings.ToLower(entity[:1]) + entity[1:]}
+		Entity: entity, EntityLower: strings.ToLower(entity[:1]) + entity[1:], Tenancy: mode}
 	num, err := nextMigration(root)
 	if err != nil {
 		return nil, err

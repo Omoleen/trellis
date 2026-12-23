@@ -43,6 +43,12 @@ func Tenant(id uuid.UUID) Scope {
 
 func Platform() Scope { return Scope{} }
 
+// App is the scope of every transaction in an app generated with
+// `--tenancy=none` (ADR-6): its tables have no tenant_id and no RLS, so
+// there is no tenant to set. It runs like Platform(); the name says the
+// transaction is the app's own, not the platform's.
+func App() Scope { return Scope{} }
+
 type hooks struct {
 	before []func(context.Context) error
 	after  []func(context.Context)

@@ -198,8 +198,10 @@ func (b *Bus) Publish(ctx context.Context, by auth.Principal, e Envelope) error 
 		return errors.New("events: event_type, schema_version and the publisher's tenant are required")
 	}
 	// platform.events has no RLS (only the dispatcher reads it), so the
-	// transaction's tenant is checked here, as jobs.Enqueue does.
-	if tenant, ok := database.CurrentTenant(ctx); !ok || tenant != e.TenantID {
+	// transaction's tenant is checked here, as jobs.Enqueue does. A
+	// transaction with no tenant (database.App in an app without tenants)
+	// publishes events for the nil tenant only.
+	if tenant, _ := database.CurrentTenant(ctx); tenant != e.TenantID {
 		return errors.New("events: the event's tenant differs from the transaction's tenant")
 	}
 	if e.EventID == uuid.Nil {

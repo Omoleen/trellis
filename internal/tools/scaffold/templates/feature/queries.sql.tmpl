@@ -1,6 +1,7 @@
 -- name: Create[[.Entity]] :one
-INSERT INTO [[.Domain]].[[.Feature]] (tenant_id, id, name)
-VALUES ($1, $2, $3)
+[[if eq .Tenancy "rls"]]INSERT INTO [[.Domain]].[[.Feature]] (tenant_id, id, name)
+VALUES ($1, $2, $3)[[else]]INSERT INTO [[.Domain]].[[.Feature]] (id, name)
+VALUES ($1, $2)[[end]]
 RETURNING *;
 
 -- name: Get[[.Entity]] :one

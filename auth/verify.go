@@ -23,6 +23,7 @@ type Verifier struct {
 	audience string
 	logger   *slog.Logger
 	now      func() time.Time
+	tenants  bool // tokens carry a tenant_id (the default); false: WithoutTenants
 
 	// Verified tokens, by their SHA-256: a client reuses a token for its
 	// whole life, and checking its signature again is most of a read's
@@ -43,8 +44,17 @@ const (
 	cacheSize = 10000 // entries; about 1 MB
 )
 
+// Option changes how a Verifier reads tokens.
+type Option func(*Verifier)
+
+// WithoutTenants is for an app generated with `--tenancy=none` (ADR-6): a
+// token needs no tenant_id claim, any it has is ignored, and every
+// principal has TenantID uuid.Nil. Without it a token must carry a non-nil
+// UUID tenant_id.
+func WithoutTenants() Option { return func(v *Verifier) { v.tenants = false } }
+
 // NewVerifier verifies JWT access tokens from issuer for one audience.
-func NewVerifier(ctx context.Context, issuer, audience string, logger *slog.Logger) (*Verifier, error) {
+func NewVerifier(ctx context.Context, issuer, audience string, logger *slog.Logger, opts ...Option) (*Verifier, error) {
 	provider, err := oidc.NewProvider(ctx, issuer)
 	if err != nil {
 		return nil, fmt.Errorf("oidc discovery: %w", err)
@@ -53,7 +63,11 @@ func NewVerifier(ctx context.Context, issuer, audience string, logger *slog.Logg
 		SkipClientIDCheck:    true, // audience is checked below against the resource URI
 		SupportedSigningAlgs: []string{oidc.RS256, oidc.ES256},
 	})
-	return &Verifier{keys: keys, audience: audience, logger: logger, now: timeutil.System{}.Now, cache: map[[sha256.Size]byte]cached{}}, nil
+	v := &Verifier{keys: keys, audience: audience, logger: logger, now: timeutil.System{}.Now, tenants: true, cache: map[[sha256.Size]byte]cached{}}
+	for _, o := range opts {
+		o(v)
+	}
+	return v, nil
 }
 
 // audienceMatches compares audiences as canonical resource URIs (RFC 8707):
@@ -130,10 +144,16 @@ func (v *Verifier) verify(ctx context.Context, raw string) (Principal, time.Time
 	if err := tok.Claims(&c); err != nil {
 		return Principal{}, time.Time{}, ErrInvalidToken
 	}
-	actor, err1 := uuid.Parse(tok.Subject)
-	tenant, err2 := uuid.Parse(c.TenantID)
-	if err1 != nil || err2 != nil {
+	actor, err := uuid.Parse(tok.Subject)
+	if err != nil {
 		return Principal{}, time.Time{}, ErrInvalidToken
+	}
+	tenant := uuid.Nil
+	if v.tenants {
+		// A nil tenant is no tenant: database.Tenant refuses it.
+		if tenant, err = uuid.Parse(c.TenantID); err != nil || tenant == uuid.Nil {
+			return Principal{}, time.Time{}, ErrInvalidToken
+		}
 	}
 	perms := make(map[string]struct{}, len(c.Permissions))
 	for _, p := range c.Permissions {

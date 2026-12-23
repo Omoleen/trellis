@@ -18,7 +18,7 @@ import (
 
 // Router builds the HTTP handler in the middleware order of BASE §8.2.
 func Router(ctx context.Context, i *Infra, mods []module.Module) (http.Handler, error) {
-	verifier, err := auth.NewVerifier(ctx, i.Config.OIDCIssuer, i.Config.APIAudience, i.Logger)
+	verifier, err := auth.NewVerifier(ctx, i.Config.OIDCIssuer, i.Config.APIAudience, i.Logger[[if eq .Tenancy "none"]], auth.WithoutTenants()[[end]])
 	if err != nil {
 		return nil, err
 	}

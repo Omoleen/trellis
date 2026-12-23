@@ -12,20 +12,37 @@ import (
 	"github.com/omoleen/trellis/internal/tools/migrationcheck"
 	"github.com/omoleen/trellis/internal/tools/querycheck"
 	"github.com/omoleen/trellis/internal/tools/scaffold"
+	"github.com/omoleen/trellis/internal/tools/tenancy"
 )
 
 // The generator's contract: an app, two domains and features come out
 // compiling, vetted, passing their own tests (archtest included) and every
-// platform check, with no hand edits. Slow: it runs the go tool.
+// platform check, with no hand edits, for either tenancy. Slow: it runs the
+// go tool.
 func TestAGeneratedAppPassesEveryCheck(t *testing.T) {
+	for _, mode := range []tenancy.Mode{tenancy.RLS, tenancy.None} {
+		t.Run(string(mode), func(t *testing.T) {
+			t.Parallel()
+			generatedAppPassesEveryCheck(t, mode)
+		})
+	}
+}
+
+func generatedAppPassesEveryCheck(t *testing.T, mode tenancy.Mode) {
 	ctx := context.Background()
 	platform, err := filepath.Abs("../../..")
 	if err != nil {
 		t.Fatal(err)
 	}
-	root := filepath.Join(t.TempDir(), "notes")
-	if _, err := scaffold.NewApp(ctx, scaffold.AppOptions{Dir: root, Module: "example.com/acme/notes", TrellisPath: platform}, scaffold.Exec); err != nil {
+	// The app's name keys its test template database (<name>-v1), which a
+	// shared Postgres server keeps between runs: each tenancy has its own.
+	name := map[tenancy.Mode]string{tenancy.RLS: "notes", tenancy.None: "memos"}[mode]
+	root := filepath.Join(t.TempDir(), name)
+	if _, err := scaffold.NewApp(ctx, scaffold.AppOptions{Dir: root, Module: "example.com/acme/" + name, TrellisPath: platform, Tenancy: string(mode)}, scaffold.Exec); err != nil {
 		t.Fatal(err)
+	}
+	if got, err := tenancy.Read(root); err != nil || got != mode {
+		t.Fatalf("trellis.yaml records %q (%v), want %q", got, err, mode)
 	}
 	for _, d := range []string{"notebooks", "sharing"} {
 		if _, err := scaffold.NewDomain(root, d); err != nil {
@@ -42,14 +59,14 @@ func TestAGeneratedAppPassesEveryCheck(t *testing.T) {
 		{"vet", "./..."},
 		{"vet", "-tags=integration", "./..."},
 		{"test", "-count=1", "./..."},
-		{"test", "-count=1", "-tags=integration", "./..."}, // its own Postgres tests: the app starts, each feature isolates tenants
+		{"test", "-count=1", "-tags=integration", "./..."}, // its own Postgres tests: the app starts, each feature isolates tenants (rls) or checks permissions (none)
 		{"tool", "sqlc", "diff"},
 	} {
 		if err := scaffold.Exec(ctx, root, "go", args...); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if f, err := migrationcheck.Check(filepath.Join(root, "migrations")); err != nil || len(f) != 0 {
+	if f, err := migrationcheck.Check(filepath.Join(root, "migrations"), mode); err != nil || len(f) != 0 {
 		t.Fatalf("check-migrations: %v %v", f, err)
 	}
 	if r, err := querycheck.Check(root, nil); err != nil || len(r.Findings) != 0 {

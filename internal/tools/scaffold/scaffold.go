@@ -18,6 +18,8 @@ import (
 	"strings"
 	"text/template"
 	"unicode"
+
+	"github.com/omoleen/trellis/internal/tools/tenancy"
 )
 
 //go:embed all:templates
@@ -32,6 +34,7 @@ type data struct {
 	Domain, DomainPascal         string
 	Feature, FeaturePascal       string
 	Entity, EntityLower, RowType string
+	Tenancy                      tenancy.Mode // the app's trellis.yaml
 }
 
 var ident = regexp.MustCompile(`^[a-z][a-z0-9]{0,30}$`)

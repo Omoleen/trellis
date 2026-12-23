@@ -12,7 +12,9 @@ import (
 )
 
 type [[.Entity]] struct {
+[[- if eq .Tenancy "rls"]]
 	TenantID  uuid.UUID
+[[- end]]
 	ID        uuid.UUID
 	Name      string
 	Version   int64
@@ -20,11 +22,11 @@ type [[.Entity]] struct {
 }
 
 // New[[.Entity]] validates a new [[.EntityLower]].
-func New[[.Entity]](tenant uuid.UUID, name string) ([[.Entity]], error) {
+func New[[.Entity]]([[if eq .Tenancy "rls"]]tenant uuid.UUID, [[end]]name string) ([[.Entity]], error) {
 	name = strings.TrimSpace(name)
 	if name == "" || len(name) > 200 {
 		return [[.Entity]]{}, apperr.Invalid("invalid [[.EntityLower]]",
 			apperr.FieldViolation{Field: "name", Description: "between 1 and 200 characters"})
 	}
-	return [[.Entity]]{TenantID: tenant, ID: uuid.New(), Name: name}, nil
+	return [[.Entity]]{[[if eq .Tenancy "rls"]]TenantID: tenant, [[end]]ID: uuid.New(), Name: name}, nil
 }

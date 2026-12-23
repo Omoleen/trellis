@@ -59,7 +59,7 @@ func (i *Issuer) URL() string { return i.srv.URL }
 
 type TokenClaims struct {
 	Subject     uuid.UUID
-	Tenant      uuid.UUID
+	Tenant      uuid.UUID // uuid.Nil: no tenant_id claim (an app without tenants)
 	Audience    string
 	Permissions []string
 	Scopes      []string
@@ -81,10 +81,12 @@ func (i *Issuer) Token(t testing.TB, c TokenClaims) string {
 		"aud":         []string{c.Audience},
 		"iat":         now.Unix(),
 		"exp":         now.Add(c.TTL).Unix(),
-		"tenant_id":   c.Tenant.String(),
 		"permissions": c.Permissions,
 		"scope":       strings.Join(c.Scopes, " "),
 		"client_id":   c.ClientID,
+	}
+	if c.Tenant != uuid.Nil {
+		claims["tenant_id"] = c.Tenant.String()
 	}
 	for k, v := range c.Extra {
 		claims[k] = v

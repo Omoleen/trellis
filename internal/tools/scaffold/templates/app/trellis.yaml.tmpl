@@ -1,0 +1,5 @@
+# Read by the trellis tools (trellis new domain|feature, check-migrations).
+# tenancy: rls (every table has tenant_id and row-level security) or none
+# (one organisation per deployment). Chosen at `trellis new app --tenancy`
+# (ADR-6); changing it later means changing every table.
+tenancy: [[.Tenancy]]

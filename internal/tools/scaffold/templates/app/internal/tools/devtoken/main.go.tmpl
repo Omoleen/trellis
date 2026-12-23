@@ -2,13 +2,15 @@
 // (mock-oauth2-server in deploy/docker-compose.yml) for curl or an HTTP
 // client. Local only: it signs whatever claims it is given.
 //
-//	go run ./internal/tools/devtoken -tenant <uuid> -perms <domain>.<feature>.read,...
+//	go run ./internal/tools/devtoken [[if eq .Tenancy "rls"]]-tenant <uuid> [[end]]-perms <domain>.<feature>.read,...
 package main
 
 import (
 	"context"
 	"encoding/json"
+[[- if eq .Tenancy "rls"]]
 	"errors"
+[[- end]]
 	"flag"
 	"fmt"
 	"net/http"
@@ -23,12 +25,14 @@ import (
 func main() {
 	idp := flag.String("idp", "http://localhost:8090", "where the local issuer listens")
 	host := flag.String("host", "", "the issuer's host as the API sees it (make up: idp:8080); empty: the -idp host")
+[[- if eq .Tenancy "rls"]]
 	tenant := flag.String("tenant", "", "tenant_id claim (required)")
+[[- end]]
 	perms := flag.String("perms", "", "comma-separated permissions")
 	subject := flag.String("subject", "", "sub claim; a new UUID when empty")
 	audience := flag.String("audience", "http://localhost:8080", "aud claim: the API_AUDIENCE")
 	flag.Parse()
-	tok, err := token(*idp, *host, *tenant, *perms, *subject, *audience)
+	tok, err := token(*idp, *host, [[if eq .Tenancy "rls"]]*tenant, [[end]]*perms, *subject, *audience)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "devtoken:", err)
 		os.Exit(1)
@@ -36,10 +40,12 @@ func main() {
 	fmt.Println(tok)
 }
 
-func token(idp, host, tenant, perms, subject, audience string) (string, error) {
+func token(idp, host, [[if eq .Tenancy "rls"]]tenant, [[end]]perms, subject, audience string) (string, error) {
+[[- if eq .Tenancy "rls"]]
 	if _, err := uuid.Parse(tenant); err != nil {
 		return "", errors.New("-tenant must be a UUID")
 	}
+[[- end]]
 	if subject == "" {
 		subject = uuid.NewString()
 	}
@@ -49,7 +55,7 @@ func token(idp, host, tenant, perms, subject, audience string) (string, error) {
 			permissions = append(permissions, p)
 		}
 	}
-	claims, err := json.Marshal(map[string]any{"tenant_id": tenant, "permissions": permissions, "aud": audience})
+	claims, err := json.Marshal(map[string]any{[[if eq .Tenancy "rls"]]"tenant_id": tenant, [[end]]"permissions": permissions, "aud": audience})
 	if err != nil {
 		return "", err
 	}

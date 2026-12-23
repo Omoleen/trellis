@@ -32,12 +32,12 @@ func (s *Service) Create(ctx context.Context, p auth.Principal, name string) ([[
 	if err := require(p, [[.Domain]].Perm[[.FeaturePascal]]Write); err != nil {
 		return [[.Entity]]{}, err
 	}
-	draft, err := New[[.Entity]](p.TenantID, name)
+	draft, err := New[[.Entity]]([[if eq .Tenancy "rls"]]p.TenantID, [[end]]name)
 	if err != nil {
 		return [[.Entity]]{}, err
 	}
 	var out [[.Entity]]
-	err = s.tx.WithinTx(ctx, database.Tenant(p.TenantID), func(ctx context.Context) (err error) {
+	err = s.tx.WithinTx(ctx, [[if eq .Tenancy "rls"]]database.Tenant(p.TenantID)[[else]]database.App()[[end]], func(ctx context.Context) (err error) {
 		out, err = s.repo.Create(ctx, draft)
 		return err
 	})
@@ -49,7 +49,7 @@ func (s *Service) Get(ctx context.Context, p auth.Principal, id uuid.UUID) ([[.E
 		return [[.Entity]]{}, err
 	}
 	var out [[.Entity]]
-	err := s.tx.ReadTx(ctx, database.Tenant(p.TenantID), func(ctx context.Context) (err error) {
+	err := s.tx.ReadTx(ctx, [[if eq .Tenancy "rls"]]database.Tenant(p.TenantID)[[else]]database.App()[[end]], func(ctx context.Context) (err error) {
 		out, err = s.repo.Get(ctx, id)
 		return err
 	})
