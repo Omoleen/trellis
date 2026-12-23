@@ -18,9 +18,11 @@ import (
 	"[[.Module]]/internal/domains/[[.Domain]]"
 )
 
-// Generated with the feature: a [[.EntityLower]] is created and read back by
+[[if eq .Tenancy "rls"]]// Generated with the feature: a [[.EntityLower]] is created and read back by
 // its tenant, and invisible to another tenant. Extend it as the feature grows.
-func Test[[.DomainPascal]][[.FeaturePascal]]CreateAndTenantIsolation(t *testing.T) {
+func Test[[.DomainPascal]][[.FeaturePascal]]CreateAndTenantIsolation(t *testing.T) {[[else]]// Generated with the feature: a [[.EntityLower]] is created and read back,
+// and each route checks its permission. Extend it as the feature grows.
+func Test[[.DomainPascal]][[.FeaturePascal]]CreateAndPermissions(t *testing.T) {[[end]]
 	ctx := context.Background()
 	db := pg.DB(t)
 	iss := testkit.NewIssuer(t)
@@ -36,14 +38,14 @@ func Test[[.DomainPascal]][[.FeaturePascal]]CreateAndTenantIsolation(t *testing.
 	}
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
-	call := func(tenant uuid.UUID, method, path string, body any, perms ...string) (int, map[string]any, http.Header) {
+	call := func([[if eq .Tenancy "rls"]]tenant uuid.UUID, [[end]]method, path string, body any, perms ...string) (int, map[string]any, http.Header) {
 		var buf bytes.Buffer
 		if body != nil {
 			_ = json.NewEncoder(&buf).Encode(body)
 		}
 		req, _ := http.NewRequestWithContext(t.Context(), method, srv.URL+path, &buf)
 		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Authorization", "Bearer "+iss.Token(t, testkit.TokenClaims{Subject: uuid.New(), Tenant: tenant, Audience: cfg.APIAudience, Permissions: perms}))
+		req.Header.Set("Authorization", "Bearer "+iss.Token(t, testkit.TokenClaims{Subject: uuid.New(), [[if eq .Tenancy "rls"]]Tenant: tenant, [[end]]Audience: cfg.APIAudience, Permissions: perms}))
 		res, err := (&http.Client{Transport: contract(t)}).Do(req)
 		if err != nil {
 			t.Fatal(err)
@@ -53,21 +55,32 @@ func Test[[.DomainPascal]][[.FeaturePascal]]CreateAndTenantIsolation(t *testing.
 		_ = json.NewDecoder(res.Body).Decode(&out)
 		return res.StatusCode, out, res.Header
 	}
+[[- if eq .Tenancy "rls"]]
 	a, b := uuid.New(), uuid.New()
-	code, created, h := call(a, "POST", "/v1/[[.Feature]]", map[string]any{"name": "first"}, [[.Domain]].Perm[[.FeaturePascal]]Write)
+[[- end]]
+	code, created, h := call([[if eq .Tenancy "rls"]]a, [[end]]"POST", "/v1/[[.Feature]]", map[string]any{"name": "first"}, [[.Domain]].Perm[[.FeaturePascal]]Write)
 	if code != 201 || created["name"] != "first" {
 		t.Fatalf("create: %d %v", code, created)
 	}
-	if code, got, _ := call(a, "GET", h.Get("Location"), nil, [[.Domain]].Perm[[.FeaturePascal]]Read); code != 200 || got["id"] != created["id"] {
+	if code, got, _ := call([[if eq .Tenancy "rls"]]a, [[end]]"GET", h.Get("Location"), nil, [[.Domain]].Perm[[.FeaturePascal]]Read); code != 200 || got["id"] != created["id"] {
 		t.Fatalf("read back: %d %v", code, got)
 	}
+[[- if eq .Tenancy "rls"]]
 	if code, _, _ := call(b, "GET", h.Get("Location"), nil, [[.Domain]].Perm[[.FeaturePascal]]Read); code != 404 {
 		t.Fatalf("another tenant: %d, want 404", code)
 	}
-	if code, _, _ := call(a, "POST", "/v1/[[.Feature]]", map[string]any{"name": ""}, [[.Domain]].Perm[[.FeaturePascal]]Write); code != 400 {
+[[- else]]
+	if code, _, _ := call("GET", "/v1/[[.Feature]]/"+uuid.NewString(), nil, [[.Domain]].Perm[[.FeaturePascal]]Read); code != 404 {
+		t.Fatalf("a missing [[.EntityLower]]: %d, want 404", code)
+	}
+	if code, _, _ := call("GET", h.Get("Location"), nil); code != 403 {
+		t.Fatalf("read without permission: %d, want 403", code)
+	}
+[[- end]]
+	if code, _, _ := call([[if eq .Tenancy "rls"]]a, [[end]]"POST", "/v1/[[.Feature]]", map[string]any{"name": ""}, [[.Domain]].Perm[[.FeaturePascal]]Write); code != 400 {
 		t.Fatalf("empty name: %d, want 400", code)
 	}
-	if code, _, _ := call(a, "POST", "/v1/[[.Feature]]", map[string]any{"name": "x"}); code != 403 {
+	if code, _, _ := call([[if eq .Tenancy "rls"]]a, [[end]]"POST", "/v1/[[.Feature]]", map[string]any{"name": "x"}); code != 403 {
 		t.Fatalf("without permission: %d, want 403", code)
 	}
 }

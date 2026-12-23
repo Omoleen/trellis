@@ -1,11 +1,14 @@
 -- [[.Domain]].[[.Feature]], owned by the [[.Feature]] feature.
 -- +goose Up
 CREATE TABLE [[.Domain]].[[.Feature]] (
+[[- if eq .Tenancy "rls"]]
     tenant_id  UUID        NOT NULL,
+[[- end]]
     id         UUID        NOT NULL,
     name       TEXT        NOT NULL CHECK (length(name) BETWEEN 1 AND 200),
     version    BIGINT      NOT NULL DEFAULT 1,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+[[- if eq .Tenancy "rls"]]
     PRIMARY KEY (tenant_id, id)
 );
 ALTER TABLE [[.Domain]].[[.Feature]] ENABLE ROW LEVEL SECURITY;
@@ -13,6 +16,10 @@ ALTER TABLE [[.Domain]].[[.Feature]] FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON [[.Domain]].[[.Feature]]
     USING      (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid)
     WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
+[[- else]]
+    PRIMARY KEY (id)
+);
+[[- end]]
 GRANT SELECT, INSERT, UPDATE ON [[.Domain]].[[.Feature]] TO [[.Domain]]_rw;
 
 -- +goose Down

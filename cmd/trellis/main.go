@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/omoleen/trellis/internal/tools/addmigrations"
@@ -16,19 +17,24 @@ import (
 	"github.com/omoleen/trellis/internal/tools/mutationfloor"
 	"github.com/omoleen/trellis/internal/tools/querycheck"
 	"github.com/omoleen/trellis/internal/tools/scaffold"
+	"github.com/omoleen/trellis/internal/tools/tenancy"
 	"github.com/omoleen/trellis/migrations"
 )
 
 const usage = `usage: trellis <command> [flags] <args>
 
-  new app -module <path> [-name n] [-trellis <checkout>] <dir>
-                                       a new app with no domains yet
+  new app -module <path> [-name n] [-tenancy rls|none] [-trellis <checkout>] <dir>
+                                       a new app with no domains yet; tenancy rls
+                                       (the default): tenant_id and row-level security
+                                       on every table; none: one organisation per
+                                       deployment (recorded in trellis.yaml)
   new domain [-root .] <name>          a domain: root, ownership, transport, module, migration
   new feature [-root .] [-entity E] <domain> <name>
                                        a write feature: table, queries, service, routes, tests
 
   add-migrations <dir>                 copy the core platform migrations into <dir>
-  check-migrations <dir>               check the migrations folder (BASE §5.1)
+  check-migrations <dir>               check the migrations folder (BASE §5.1); the
+                                       tenancy is read from trellis.yaml beside it
   check-queries [-strict a,b] <root>   check table ownership and cross-domain reads (L5-L8, D12, L11)
   check-gate [-root .] [-test-results go-test.json] [-changed files.txt] [-no-design reason] <designs>
                                        check the Service Design Gate's evidence (SERVICES §3)
@@ -86,7 +92,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 		return 0
 	case "check-migrations":
-		findings, err := migrationcheck.Check(dir)
+		mode, err := tenancy.Read(filepath.Dir(filepath.Clean(dir)))
+		if err != nil {
+			return report(nil, err)
+		}
+		findings, err := migrationcheck.Check(dir, mode)
 		return report(lines(findings), err)
 	case "check-queries":
 		var domains []string
@@ -163,6 +173,7 @@ func runNew(args []string, stdout, stderr io.Writer, runner scaffold.Runner) int
 	module := fs.String("module", "", "the new app's module path (new app)")
 	name := fs.String("name", "", "the app's name: database and compose project (new app; default: the directory's name)")
 	trellisPath := fs.String("trellis", "", "a local platform checkout to replace the module with (new app)")
+	tenancyMode := fs.String("tenancy", "rls", "rls: tenant_id and row-level security on every table; none: one organisation per deployment (new app)")
 	root := fs.String("root", ".", "the app's root (new domain, new feature)")
 	entity := fs.String("entity", "", "the feature's entity type (new feature; default: the name, singular, capitalised)")
 	if err := fs.Parse(args[1:]); err != nil {
@@ -173,7 +184,7 @@ func runNew(args []string, stdout, stderr io.Writer, runner scaffold.Runner) int
 	var err error
 	switch {
 	case args[0] == "app" && fs.NArg() == 1:
-		written, err = scaffold.NewApp(ctx, scaffold.AppOptions{Dir: fs.Arg(0), Module: *module, Name: *name, TrellisPath: *trellisPath}, runner)
+		written, err = scaffold.NewApp(ctx, scaffold.AppOptions{Dir: fs.Arg(0), Module: *module, Name: *name, TrellisPath: *trellisPath, Tenancy: *tenancyMode}, runner)
 	case args[0] == "domain" && fs.NArg() == 1:
 		written, err = scaffold.NewDomain(*root, fs.Arg(0))
 	case args[0] == "feature" && fs.NArg() == 2:

@@ -6,11 +6,12 @@ import (
 	"testing"
 
 	"github.com/omoleen/trellis/internal/tools/migrationcheck"
+	"github.com/omoleen/trellis/internal/tools/tenancy"
 )
 
 func TestAFolderThatFollowsTheRulesPasses(t *testing.T) {
 	t.Parallel()
-	got, err := migrationcheck.Check("testdata/good")
+	got, err := migrationcheck.Check("testdata/good", tenancy.RLS)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -21,7 +22,7 @@ func TestAFolderThatFollowsTheRulesPasses(t *testing.T) {
 
 func TestThePlatformsOwnMigrationsPass(t *testing.T) {
 	t.Parallel()
-	got, err := migrationcheck.Check("../../../migrations")
+	got, err := migrationcheck.Check("../../../migrations", tenancy.RLS)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,7 +33,7 @@ func TestThePlatformsOwnMigrationsPass(t *testing.T) {
 
 func TestEveryRuleIsCaught(t *testing.T) {
 	t.Parallel()
-	got, err := migrationcheck.Check("testdata/bad")
+	got, err := migrationcheck.Check("testdata/bad", tenancy.RLS)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,4 +76,46 @@ func countPrefix(lines []string, p string) int {
 		}
 	}
 	return n
+}
+
+// An app without tenants has no tenant_id: D4 and D5 do not apply there,
+// and the same tables fail both in an RLS app.
+func TestTheTenantRulesApplyToRLSAppsOnly(t *testing.T) {
+	t.Parallel()
+	got, err := migrationcheck.Check("testdata/none/migrations", tenancy.None)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range got {
+		t.Errorf("unexpected in a none app: %s", f)
+	}
+	got, err = migrationcheck.Check("testdata/none/migrations", tenancy.RLS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lines []string
+	for _, f := range got {
+		lines = append(lines, f.String())
+	}
+	for _, w := range []string{
+		"00001_schema_notes.sql: D4: notes.notebooks has no tenant_id",
+		"00001_schema_notes.sql: D4: notes.notes has no tenant_id",
+		"00001_schema_notes.sql: D5: foreign key notes.notes -> notes.notebooks",
+	} {
+		if !slices.ContainsFunc(lines, func(l string) bool { return strings.HasPrefix(l, w) }) {
+			t.Errorf("an RLS app missed: %s", w)
+		}
+	}
+	// The other rules still hold without tenants.
+	got, err = migrationcheck.Check("testdata/bad", tenancy.None)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rules []string
+	for _, f := range got {
+		rules = append(rules, f.Rule)
+	}
+	if slices.Contains(rules, "D4") || slices.Contains(rules, "D5") || !slices.Contains(rules, "D10") || !slices.Contains(rules, "M8") {
+		t.Errorf("a none app's findings: %v", rules)
+	}
 }

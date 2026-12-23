@@ -33,7 +33,7 @@ type Config struct {
 	WorkerQueues        string        `env:"WORKER_QUEUES" envDefault:"default:10,events:8"`
 	PubSubBackend       string        `env:"PUBSUB_BACKEND" envDefault:"postgres"` // postgres | memory
 	CacheBackend        string        `env:"CACHE_BACKEND" envDefault:"memory"`    // memory | none
-	RateLimitRPS        float64       `env:"RATE_LIMIT_RPS" envDefault:"50"`       // per tenant and client, all replicas together
+	RateLimitRPS        float64       `env:"RATE_LIMIT_RPS" envDefault:"50"`       // per [[if eq .Tenancy "rls"]]tenant and [[end]]client, all replicas together
 	RateLimitBurst      int           `env:"RATE_LIMIT_BURST" envDefault:"100"`
 	LogLevel            string        `env:"LOG_LEVEL" envDefault:"info"`
 	LogFormat           string        `env:"LOG_FORMAT" envDefault:"json"`

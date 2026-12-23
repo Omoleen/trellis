@@ -58,7 +58,9 @@ migrate:
 seed:
 	$(LOCAL_ENV) go run ./cmd/seed
 
-TENANT ?= 00000000-0000-4000-8000-000000000001
+[[if eq .Tenancy "rls"]]TENANT ?= 00000000-0000-4000-8000-000000000001
 PERMS ?=
 token:             ## print a local token: make token [TENANT=<uuid>] [PERMS=a,b] [MODE=up]
-	@go run ./internal/tools/devtoken -tenant $(TENANT) -perms $(PERMS) $(if $(filter up,$(MODE)),-host idp:8080)
+	@go run ./internal/tools/devtoken -tenant $(TENANT) -perms $(PERMS) $(if $(filter up,$(MODE)),-host idp:8080)[[else]]PERMS ?=
+token:             ## print a local token: make token [PERMS=a,b] [MODE=up]
+	@go run ./internal/tools/devtoken -perms $(PERMS) $(if $(filter up,$(MODE)),-host idp:8080)[[end]]

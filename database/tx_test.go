@@ -73,3 +73,14 @@ func TestNewPoolRejectsBadURL(t *testing.T) {
 		t.Fatal("bad URL accepted")
 	}
 }
+
+// An app without tenants runs with no tenant setting, like the platform.
+func TestAppScopeHasNoTenant(t *testing.T) {
+	t.Parallel()
+	if database.App() != database.Platform() {
+		t.Fatal("App() sets a tenant")
+	}
+	if database.App() == database.Tenant(uuid.New()) {
+		t.Fatal("App() equals a tenant scope")
+	}
+}

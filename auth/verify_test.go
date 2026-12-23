@@ -75,6 +75,8 @@ func TestVerifyRejects(t *testing.T) {
 		{"another issuer", other.Token(t, ok)},
 		{"subject is not a UUID", iss.Token(t, with(func(c *testkit.TokenClaims) { c.Extra = map[string]any{"sub": "alice"} }))},
 		{"tenant is not a UUID", iss.Token(t, with(func(c *testkit.TokenClaims) { c.Extra = map[string]any{"tenant_id": "acme"} }))},
+		{"no tenant", iss.Token(t, with(func(c *testkit.TokenClaims) { c.Tenant = uuid.Nil }))},
+		{"the nil tenant", iss.Token(t, with(func(c *testkit.TokenClaims) { c.Extra = map[string]any{"tenant_id": uuid.Nil.String()} }))},
 		{"claims of the wrong type", iss.Token(t, with(func(c *testkit.TokenClaims) { c.Extra = map[string]any{"permissions": "all"} }))},
 	}
 	v := newVerifier(t, iss, resource)
@@ -85,6 +87,36 @@ func TestVerifyRejects(t *testing.T) {
 				t.Fatalf("got %v, want ErrInvalidToken", err)
 			}
 		})
+	}
+}
+
+// An app without tenants (--tenancy=none) needs no tenant_id claim, and
+// ignores one it gets: every principal has the nil tenant.
+func TestVerifyWithoutTenants(t *testing.T) {
+	t.Parallel()
+	iss := testkit.NewIssuer(t)
+	v, err := auth.NewVerifier(context.Background(), iss.URL(), resource, slog.New(slog.DiscardHandler), auth.WithoutTenants())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub := uuid.New()
+	for name, tenant := range map[string]uuid.UUID{"no tenant claim": uuid.Nil, "a tenant claim": uuid.New()} {
+		raw := iss.Token(t, testkit.TokenClaims{Subject: sub, Tenant: tenant, Audience: resource, Permissions: []string{"notes.read"}})
+		p, err := v.Verify(context.Background(), raw)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if p.ActorID != sub || p.TenantID != uuid.Nil || !p.HasPermission("notes.read") {
+			t.Fatalf("%s: got %+v", name, p)
+		}
+	}
+	for name, c := range map[string]testkit.TokenClaims{
+		"subject is not a UUID": {Subject: uuid.New(), Audience: resource, Extra: map[string]any{"sub": "alice"}},
+		"another audience":      {Subject: uuid.New(), Audience: "https://other.example.test"},
+	} {
+		if _, err := v.Verify(context.Background(), iss.Token(t, c)); !errors.Is(err, auth.ErrInvalidToken) {
+			t.Errorf("%s: got %v, want ErrInvalidToken", name, err)
+		}
 	}
 }
 
