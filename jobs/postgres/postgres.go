@@ -32,12 +32,10 @@ type args struct {
 // JSON string, not a nested object. River keeps a GIN index on args, which
 // indexes every key and value of a nested object: for an event's delivery
 // (envelope, payload, lines) that was dozens of index entries per insert
-// and most of the insert's cost. A string is one entry. Message (the
-// nested form) is still read, for jobs enqueued by older binaries.
+// and most of the insert's cost. A string is one entry.
 type wireArgs struct {
-	M        string          `json:"m,omitempty"`
-	Message  json.RawMessage `json:"message,omitempty"`
-	DedupKey string          `json:"dedup_key,omitempty"`
+	M        string `json:"m"`
+	DedupKey string `json:"dedup_key,omitempty"`
 }
 
 func (a args) MarshalJSON() ([]byte, error) {
@@ -54,11 +52,7 @@ func (a *args) UnmarshalJSON(b []byte) error {
 		return err
 	}
 	a.DedupKey = w.DedupKey
-	raw := []byte(w.M)
-	if w.M == "" {
-		raw = w.Message
-	}
-	return json.Unmarshal(raw, &a.Message)
+	return json.Unmarshal([]byte(w.M), &a.Message)
 }
 
 func (a args) Kind() string { return a.kind }
