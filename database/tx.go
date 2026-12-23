@@ -50,8 +50,26 @@ func Platform() Scope { return Scope{} }
 func App() Scope { return Scope{} }
 
 type hooks struct {
-	before []func(context.Context) error
-	after  []func(context.Context)
+	before  []func(context.Context) error
+	after   []func(context.Context)
+	batches []*batch
+}
+
+// batch is what BeforeCommitBatch collected under one key.
+type batch struct {
+	key   any
+	items []any
+	flush func(ctx context.Context, items []any) error
+}
+
+func (h *hooks) add(key, item any, flush func(context.Context, []any) error) {
+	for _, b := range h.batches {
+		if b.key == key {
+			b.items = append(b.items, item)
+			return
+		}
+	}
+	h.batches = append(h.batches, &batch{key: key, items: []any{item}, flush: flush})
 }
 
 type txState struct {
@@ -191,6 +209,11 @@ func (m *TxManager) run(ctx context.Context, scope Scope, readOnly bool, fn func
 			return err
 		}
 	}
+	for _, b := range state.hooks.batches { // after the hooks: a hook may add items
+		if err := b.flush(txCtx, b.items); err != nil {
+			return err
+		}
+	}
 	commitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), commitTimeout)
 	defer cancel()
 	if err := tx.Commit(commitCtx); err != nil {
@@ -231,6 +254,11 @@ func (m *TxManager) Savepoint(ctx context.Context, fn func(ctx context.Context) 
 	}
 	cur.hooks.before = append(cur.hooks.before, child.hooks.before...)
 	cur.hooks.after = append(cur.hooks.after, child.hooks.after...)
+	for _, b := range child.hooks.batches {
+		for _, it := range b.items {
+			cur.hooks.add(b.key, it, b.flush)
+		}
+	}
 	return nil
 }
 
@@ -325,6 +353,23 @@ func BeforeCommit(ctx context.Context, fn func(ctx context.Context) error) error
 		return ErrReadOnlyTx
 	}
 	cur.hooks.before = append(cur.hooks.before, fn)
+	return nil
+}
+
+// BeforeCommitBatch adds item to the transaction's batch under key. Just
+// before commit, after the BeforeCommit hooks, flush runs once per key with
+// every item the transaction added, in order; its error aborts the commit.
+// Items added in a savepoint that rolls back are dropped with it. jobs uses
+// it to insert all of a transaction's jobs in one statement.
+func BeforeCommitBatch(ctx context.Context, key, item any, flush func(ctx context.Context, items []any) error) error {
+	cur, ok := current(ctx)
+	if !ok {
+		return ErrNoTx
+	}
+	if cur.readOnly {
+		return ErrReadOnlyTx
+	}
+	cur.hooks.add(key, item, flush)
 	return nil
 }
 

@@ -73,7 +73,7 @@ func scheduler(t *testing.T, p *pgxpool.Pool, logs *lockedBuffer) *app.Scheduler
 func windows(t *testing.T, p *pgxpool.Pool) (jobs, distinct int) {
 	t.Helper()
 	if err := p.QueryRow(context.Background(), `
-		SELECT count(*), count(DISTINCT (args->>'m')::jsonb->>'dedup_key') FROM river.river_job WHERE kind = 'apptest.tick'`).
+		SELECT count(*), count(DISTINCT args->>'dedup_key') FROM river.river_job WHERE kind = 'apptest.tick'`).
 		Scan(&jobs, &distinct); err != nil {
 		t.Fatal(err)
 	}

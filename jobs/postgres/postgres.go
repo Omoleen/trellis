@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
@@ -38,12 +39,24 @@ type wireArgs struct {
 	DedupKey string `json:"dedup_key,omitempty"`
 }
 
+// stored is the part of a message River does not hold already: kind,
+// queue, run time and attempts are the job row's own columns, and the
+// dedup key is in args once. Work rebuilds the message from both.
+type stored struct {
+	ID          uuid.UUID       `json:"id"`
+	TenantID    uuid.UUID       `json:"tenant_id,omitzero"`
+	ActorID     uuid.UUID       `json:"actor_id,omitzero"`
+	Payload     json.RawMessage `json:"payload"`
+	Traceparent string          `json:"traceparent,omitempty"`
+}
+
 func (a args) MarshalJSON() ([]byte, error) {
-	m, err := json.Marshal(a.Message)
+	m := a.Message
+	s, err := json.Marshal(stored{ID: m.ID, TenantID: m.TenantID, ActorID: m.ActorID, Payload: m.Payload, Traceparent: m.Traceparent})
 	if err != nil {
 		return nil, err
 	}
-	return json.Marshal(wireArgs{M: string(m), DedupKey: a.DedupKey})
+	return json.Marshal(wireArgs{M: string(s), DedupKey: a.DedupKey})
 }
 
 func (a *args) UnmarshalJSON(b []byte) error {
@@ -51,8 +64,13 @@ func (a *args) UnmarshalJSON(b []byte) error {
 	if err := json.Unmarshal(b, &w); err != nil {
 		return err
 	}
+	var s stored
+	if err := json.Unmarshal([]byte(w.M), &s); err != nil {
+		return err
+	}
 	a.DedupKey = w.DedupKey
-	return json.Unmarshal([]byte(w.M), &a.Message)
+	a.Message = jobs.Message{ID: s.ID, TenantID: s.TenantID, ActorID: s.ActorID, DedupKey: w.DedupKey, Payload: s.Payload, Traceparent: s.Traceparent}
+	return nil
 }
 
 func (a args) Kind() string { return a.kind }
@@ -119,8 +137,10 @@ func New(pool *pgxpool.Pool, q *jobs.Queue, queues []jobs.QueueConfig, consume b
 	return d, nil
 }
 
+// InsertTx inserts msgs in one statement (River's InsertManyTx).
 func (d *Driver) InsertTx(ctx context.Context, tx pgx.Tx, msgs []jobs.Message) error {
-	for _, m := range msgs {
+	params := make([]river.InsertManyParams, len(msgs))
+	for i, m := range msgs {
 		opts := &river.InsertOpts{Queue: m.Queue, MaxAttempts: m.MaxAttempts}
 		// River makes any job with a ScheduledAt "scheduled", and its
 		// scheduler only makes those available every 5s: a job for now must
@@ -131,9 +151,10 @@ func (d *Driver) InsertTx(ctx context.Context, tx pgx.Tx, msgs []jobs.Message) e
 		if m.DedupKey != "" {
 			opts.UniqueOpts = river.UniqueOpts{ByArgs: true}
 		}
-		if _, err := d.client.InsertTx(ctx, tx, args{kind: m.Kind, Message: m, DedupKey: m.DedupKey}, opts); err != nil {
-			return fmt.Errorf("insert %s: %w", m.Kind, err)
-		}
+		params[i] = river.InsertManyParams{Args: args{kind: m.Kind, Message: m, DedupKey: m.DedupKey}, InsertOpts: opts}
+	}
+	if _, err := d.client.InsertManyTx(ctx, tx, params); err != nil {
+		return fmt.Errorf("insert %d jobs: %w", len(msgs), err)
 	}
 	return nil
 }
@@ -168,7 +189,7 @@ func (w *worker) Timeout(job *river.Job[args]) time.Duration {
 
 func (w *worker) Work(ctx context.Context, job *river.Job[args]) error {
 	m := job.Args.Message
-	m.Attempt = job.Attempt
+	m.Kind, m.Queue, m.RunAt, m.MaxAttempts, m.Attempt = job.Kind, job.Queue, job.ScheduledAt, job.MaxAttempts, job.Attempt
 	done := func(ctx context.Context, tx pgx.Tx) (bool, error) {
 		_, err := river.JobCompleteTx[*riverpgxv5.Driver](ctx, tx, job)
 		return err == nil, err

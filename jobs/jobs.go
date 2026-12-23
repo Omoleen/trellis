@@ -226,10 +226,11 @@ func HandleKind[A Args](q *Queue, kind string, opts HandlerOptions, h func(ctx c
 }
 
 // Enqueue records a job in the caller's transaction (J1). by is who causes
-// it; for a tenant job its tenant must match the transaction's.
+// it; for a tenant job its tenant must match the transaction's. The job is
+// checked now and inserted with the transaction's other jobs, in one
+// statement, just before it commits.
 func Enqueue[A Args](ctx context.Context, q *Queue, by auth.Principal, args A, opts EnqueueOptions) error {
-	tx, ok := database.TxFromContext(ctx)
-	if !ok {
+	if !database.InTx(ctx) {
 		return errors.New("jobs: Enqueue outside a transaction")
 	}
 	if tenant, ok := database.CurrentTenant(ctx); ok && tenant != by.TenantID {
@@ -262,7 +263,26 @@ func Enqueue[A Args](ctx context.Context, q *Queue, by auth.Principal, args A, o
 	if q.driver == nil {
 		return errors.New("jobs: no driver attached")
 	}
-	return q.driver.InsertTx(ctx, tx, []Message{m})
+	return database.BeforeCommitBatch(ctx, insertBatch{q}, m, q.insertAll)
+}
+
+// insertBatch keys a transaction's jobs for one queue.
+type insertBatch struct{ q *Queue }
+
+func (q *Queue) insertAll(ctx context.Context, items []any) error {
+	tx, ok := database.TxFromContext(ctx)
+	if !ok {
+		return database.ErrNoTx
+	}
+	msgs := make([]Message, len(items))
+	for i, it := range items {
+		m, ok := it.(Message)
+		if !ok {
+			return fmt.Errorf("jobs: batch holds a %T", it)
+		}
+		msgs[i] = m
+	}
+	return q.driver.InsertTx(ctx, tx, msgs)
 }
 
 // Deliver is called by the driver for every message.
