@@ -21,12 +21,22 @@ import (
 // A statement that cannot join a pipeline (several statements in one
 // string, or per-query options in args) begins first, in a round trip of
 // its own, and so do CopyFrom, SendBatch, Prepare, LargeObjects and Begin.
+//
+// A read-only transaction sends no BEGIN or COMMIT at all (implicit):
+// each statement goes with the role, the tenant and read-only mode in a
+// pipeline of its own, which Postgres runs as one implicit transaction
+// (the settings are local to it). Read-only transactions run at READ
+// COMMITTED, where every statement takes its own snapshot anyway, so
+// nothing a caller can observe changes. Anything implicit mode cannot do
+// (a savepoint, COPY, a statement not yet prepared on the connection)
+// turns the rest of the transaction into an explicit one.
 type pipeTx struct {
 	conn      *pgxpool.Conn
 	role      string
 	opts      pgx.TxOptions
 	setupSQL  string
 	setupArgs []any
+	implicit  bool // read-only, no explicit transaction (yet)
 
 	tx       pgx.Tx // pgx's transaction, once BEGIN was sent (it may have failed)
 	closed   bool   // committed or rolled back; the connection is released
@@ -41,6 +51,7 @@ func beginPipelined(ctx context.Context, pool *pgxpool.Pool, readOnly bool, role
 	t := &pipeTx{conn: conn, role: role, setupArgs: []any{role}}
 	if readOnly {
 		t.opts.AccessMode = pgx.ReadOnly
+		t.implicit = true
 	}
 	t.setupSQL = "SELECT set_config('role', $1, true)"
 	if scope.tenant {
@@ -54,6 +65,9 @@ func beginPipelined(ctx context.Context, pool *pgxpool.Pool, readOnly bool, role
 // reads BEGIN's and the setup's results. The caller reads stmt's and
 // closes the batch.
 func (t *pipeTx) send(ctx context.Context, stmt func(b *pgx.Batch)) (pgx.BatchResults, error) {
+	if t.implicit {
+		return t.sendImplicit(ctx, stmt)
+	}
 	b := &pgx.Batch{}
 	b.BeginTx(t.opts)
 	b.Queue(t.setupSQL, t.setupArgs...)
@@ -86,11 +100,45 @@ func (t *pipeTx) send(ctx context.Context, stmt func(b *pgx.Batch)) (pgx.BatchRe
 
 var errNotPipelined = errors.New("database: statement not pipelined")
 
+// sendImplicit sends the settings and stmt as one implicit transaction. If
+// the batch fails at the settings, most often because pgx could not
+// prepare stmt as the connection's own role, the transaction turns
+// explicit (errNotPipelined): an explicit BEGIN then reports a genuine
+// settings failure, or prepares stmt as the domain's role.
+func (t *pipeTx) sendImplicit(ctx context.Context, stmt func(b *pgx.Batch)) (pgx.BatchResults, error) {
+	b := &pgx.Batch{}
+	b.Queue(t.setupSQL+", set_config('transaction_read_only', 'on', true)", t.setupArgs...)
+	stmt(b)
+	br := t.conn.SendBatch(ctx, b)
+	if _, err := br.Exec(); err != nil {
+		_ = br.Close()
+		t.implicit = false
+		return nil, errNotPipelined
+	}
+	return br, nil
+}
+
+// setRole changes the role later statements run as (a cross-domain call in
+// a read-only transaction, §3.1): in implicit mode by the settings each
+// statement carries, else with SET LOCAL ROLE.
+func (t *pipeTx) setRole(ctx context.Context, role string) error {
+	if t.implicit {
+		t.setupArgs[0] = role
+		return nil
+	}
+	if err := t.ensure(ctx); err != nil {
+		return err
+	}
+	_, err := t.tx.Exec(ctx, "SET LOCAL ROLE "+pgx.Identifier{role}.Sanitize())
+	return err
+}
+
 func (t *pipeTx) beginError() error { return fmt.Errorf("begin as %s: %w", t.role, t.beginErr) }
 
 // ensure begins in a round trip of its own, for calls that cannot be
 // pipelined with BEGIN.
 func (t *pipeTx) ensure(ctx context.Context) error {
+	t.implicit = false
 	switch {
 	case t.closed:
 		return pgx.ErrTxClosed

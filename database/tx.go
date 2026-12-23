@@ -245,6 +245,12 @@ func (m *TxManager) asRole(ctx context.Context, cur *txState, fn func(ctx contex
 }
 
 func setRole(ctx context.Context, tx pgx.Tx, role string) error {
+	if p, ok := tx.(*pipeTx); ok {
+		if err := p.setRole(ctx, role); err != nil {
+			return fmt.Errorf("set role %s: %w", role, err)
+		}
+		return nil
+	}
 	if _, err := tx.Exec(ctx, "SET LOCAL ROLE "+pgx.Identifier{role}.Sanitize()); err != nil {
 		return fmt.Errorf("set role %s: %w", role, err)
 	}

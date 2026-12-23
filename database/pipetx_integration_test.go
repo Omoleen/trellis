@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/omoleen/trellis/database"
 )
@@ -50,6 +51,47 @@ func TestPipelinedTransactions(t *testing.T) {
 		})
 		if !errors.Is(err, pgx.ErrNoRows) {
 			t.Fatalf("got %v", err)
+		}
+	})
+
+	t.Run("a read-only transaction: every statement has the role and tenant, and writes are refused", func(t *testing.T) {
+		err := m.orders.ReadTx(ctx, database.Tenant(tenant), func(ctx context.Context) error {
+			for range 3 { // each statement is its own implicit transaction
+				var role, tid string
+				if err := m.orders.Conn(ctx).QueryRow(ctx, "SELECT current_user, current_setting('app.tenant_id')").Scan(&role, &tid); err != nil {
+					return err
+				}
+				if role != "orders_rw" || tid != tenant.String() {
+					t.Fatalf("got %q %q", role, tid)
+				}
+			}
+			_, err := m.orders.Conn(ctx).Exec(ctx, "CREATE TEMP TABLE scratch (x int)")
+			return err
+		})
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != "25006" { // read_only_sql_transaction
+			t.Fatalf("got %v, want the write refused as read-only", err)
+		}
+	})
+
+	t.Run("a cross-domain read switches role and back", func(t *testing.T) {
+		err := m.orders.ReadTx(ctx, database.Tenant(tenant), func(ctx context.Context) error {
+			var inner, outer string
+			if err := m.billing.ReadTx(ctx, database.Tenant(tenant), func(ctx context.Context) error {
+				return m.billing.Conn(ctx).QueryRow(ctx, "SELECT current_user").Scan(&inner)
+			}); err != nil {
+				return err
+			}
+			if err := m.orders.Conn(ctx).QueryRow(ctx, "SELECT current_user").Scan(&outer); err != nil {
+				return err
+			}
+			if inner != "billing_rw" || outer != "orders_rw" {
+				t.Fatalf("got %q then %q, want billing_rw then orders_rw", inner, outer)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
 		}
 	})
 

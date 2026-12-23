@@ -94,3 +94,20 @@ func TestNewVerifierFailsWithoutDiscovery(t *testing.T) {
 		t.Fatal("verifier built for an unreachable issuer")
 	}
 }
+
+// A verified token is served from the cache until it expires, never after.
+func TestACachedTokenStillExpires(t *testing.T) {
+	t.Parallel()
+	iss := testkit.NewIssuer(t)
+	v := newVerifier(t, iss, resource)
+	raw := iss.Token(t, testkit.TokenClaims{Subject: uuid.New(), Tenant: uuid.New(), Audience: resource, TTL: 2 * time.Second})
+	for range 2 { // the second is served from the cache
+		if _, err := v.Verify(context.Background(), raw); err != nil {
+			t.Fatal(err)
+		}
+	}
+	<-time.After(3 * time.Second)
+	if _, err := v.Verify(context.Background(), raw); !errors.Is(err, auth.ErrInvalidToken) {
+		t.Fatalf("got %v, want the expired token rejected", err)
+	}
+}

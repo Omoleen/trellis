@@ -54,10 +54,14 @@ func Init(ctx context.Context, cfg Config) (*Providers, error) {
 		return nil, fmt.Errorf("otel resource: %w", err)
 	}
 
-	tpOpts := []sdktrace.TracerProviderOption{
-		sdktrace.WithResource(res),
-		sdktrace.WithSampler(sdktrace.ParentBased(sdktrace.TraceIDRatioBased(cfg.SampleRatio))),
+	// Without an exporter no span is recorded (NeverSample): recording
+	// spans that go nowhere cost a request's allocations. Span contexts are
+	// still created and propagated, so logs keep their trace IDs.
+	sampler := sdktrace.NeverSample()
+	if cfg.Export {
+		sampler = sdktrace.ParentBased(sdktrace.TraceIDRatioBased(cfg.SampleRatio))
 	}
+	tpOpts := []sdktrace.TracerProviderOption{sdktrace.WithResource(res), sdktrace.WithSampler(sampler)}
 	mpOpts := []sdkmetric.Option{sdkmetric.WithResource(res)}
 	if cfg.Export {
 		te, err := otlptracegrpc.New(ctx)
