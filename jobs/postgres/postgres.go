@@ -5,6 +5,7 @@ package postgres
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -25,6 +26,39 @@ type args struct {
 	kind     string
 	Message  jobs.Message `json:"message"`
 	DedupKey string       `json:"dedup_key" river:"unique"`
+}
+
+// wireArgs is how args are stored in river_job.args: the message as one
+// JSON string, not a nested object. River keeps a GIN index on args, which
+// indexes every key and value of a nested object: for an event's delivery
+// (envelope, payload, lines) that was dozens of index entries per insert
+// and most of the insert's cost. A string is one entry. Message (the
+// nested form) is still read, for jobs enqueued by older binaries.
+type wireArgs struct {
+	M        string          `json:"m,omitempty"`
+	Message  json.RawMessage `json:"message,omitempty"`
+	DedupKey string          `json:"dedup_key,omitempty"`
+}
+
+func (a args) MarshalJSON() ([]byte, error) {
+	m, err := json.Marshal(a.Message)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(wireArgs{M: string(m), DedupKey: a.DedupKey})
+}
+
+func (a *args) UnmarshalJSON(b []byte) error {
+	var w wireArgs
+	if err := json.Unmarshal(b, &w); err != nil {
+		return err
+	}
+	a.DedupKey = w.DedupKey
+	raw := []byte(w.M)
+	if w.M == "" {
+		raw = w.Message
+	}
+	return json.Unmarshal(raw, &a.Message)
 }
 
 func (a args) Kind() string { return a.kind }

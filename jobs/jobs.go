@@ -294,15 +294,12 @@ func (q *Queue) runOnce(ctx context.Context, h handler, m Message, done Complete
 	}
 	p := auth.System("job:"+m.Kind, m.TenantID, m.ActorID, h.opts.Permissions...)
 	if h.opts.External {
-		// External effects cannot share a transaction (J3): run, then complete.
-		if err := h.run(ctx, p, m); err != nil {
-			return err
-		}
-		return h.opts.Tx.WithinTx(ctx, scope, func(ctx context.Context) error {
-			tx, _ := database.TxFromContext(ctx)
-			_, err := done(ctx, tx)
-			return err
-		})
+		// External effects cannot share a transaction (J3), so they run at
+		// least once whatever completes them: returning nil lets the driver
+		// acknowledge the job its own way (River batches completions off
+		// the job's path). A transaction of its own only to complete it
+		// cost a BEGIN and a COMMIT per job and guaranteed nothing more.
+		return h.run(ctx, p, m)
 	}
 	return h.opts.Tx.WithinTx(ctx, scope, func(ctx context.Context) error {
 		tx, _ := database.TxFromContext(ctx)

@@ -230,17 +230,17 @@ func (b *Bus) Publish(ctx context.Context, by auth.Principal, e Envelope) error 
 }
 
 // deliver enqueues the event's delivery to each subscriber of its type, in
-// the publishing transaction: the same job, principal and dedup key the
-// dispatcher uses for a retained type.
+// the publishing transaction: the same job and principal the dispatcher
+// uses for a retained type. No dedup key: the jobs commit or roll back
+// with the event, so a delivery cannot be enqueued twice, and a unique
+// insert costs River a hash of the arguments and a unique index.
 func (b *Bus) deliver(ctx context.Context, e Envelope) error {
 	for _, s := range b.subs {
 		if s.EventType != e.EventType {
 			continue
 		}
 		by := auth.System("dispatcher", e.TenantID, e.ActorID)
-		if err := jobs.Enqueue(ctx, b.queue, by, Delivery{Subscriber: s.Name, Event: e}, jobs.EnqueueOptions{
-			DedupKey: s.Name + ":" + e.EventID.String(),
-		}); err != nil {
+		if err := jobs.Enqueue(ctx, b.queue, by, Delivery{Subscriber: s.Name, Event: e}, jobs.EnqueueOptions{}); err != nil {
 			return fmt.Errorf("events: deliver %s to %s: %w", e.EventType, s.Name, err)
 		}
 	}

@@ -53,7 +53,7 @@ func TestConcurrentPublishersWhileDispatchingLoseNothing(t *testing.T) {
 	var jobs, distinct int
 	testkit.Eventually(t, 30*time.Second, func() (bool, error) {
 		err := owner.QueryRow(context.Background(), `
-			SELECT count(*), count(DISTINCT args->'message'->'payload'->'event'->>'event_id')
+			SELECT count(*), count(DISTINCT (args->>'m')::jsonb->'payload'->'event'->>'event_id')
 			FROM river.river_job WHERE kind = 'events.delivery.orders.stress'`).Scan(&jobs, &distinct)
 		return jobs >= publishers*each, err
 	})
